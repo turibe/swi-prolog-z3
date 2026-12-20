@@ -67,15 +67,22 @@ bits(W, T, E) :- T =.. [F | Args], maplist(bits(W), Args, EArgs), E =.. [F | EAr
 %! prove(+Width, +Formula, +Vars, -Answer) is det.
 %  Answer is yes if Formula holds for all values of its constants, of Width bits. Otherwise it is
 %  counterexample(Values), with Values the constants Vars, as Name = Value, where Formula fails;
-%  signed(Vars) gives them as signed numbers.
+%  signed(Vars) gives them as signed numbers. Answer is unknown if Z3 cannot decide, as after a
+%  timeout. findall/3 undoes the push.
 prove(W, Formula, Vars, Answer) :-
     bits(W, Formula, F),
-    (   z3_is_implied(F)
+    findall(A, refute(W, F, Vars, A), [Answer]).
+
+% F always holds exactly when not(F) has no solution.
+refute(W, F, Vars, Answer) :-
+    z3_push(not(F), Status),
+    Status \== l_type_error,
+    (   Status == l_false
     ->  Answer = yes
-    ;   z3_push(not(F)),
-        z3_model(M),
-        values(W, Vars, M.constants, Values),
+    ;   Status == l_true, z3_model(M)
+    ->  values(W, Vars, M.constants, Values),
         Answer = counterexample(Values)
+    ;   Answer = unknown
     ).
 
 values(W, signed(Vars), Constants, Values) :- !,
@@ -185,15 +192,18 @@ answer(popcount, Answer) :-
 
 % Finding a constant: an m such that the formula holds for every x, with forall. Larger shifts give
 % more precision, but x * m must fit in 16 bits; the first shift that works is the answer.
-answer(divide_by_3, shift(S)-multiplier(M)) :-
+answer(divide_by_3, Answer) :-
     between(1, 15, S),
     bits(16, forall([x:bv(16)], implies(bvult(x, 256), bvlshr(bvmul(x, m:bv(16)), S) = bvudiv(x, 3))),
          F),
     z3_push(F, Status),
-    Status == l_true,
+    Status \== l_false,       % an undecided shift might be the smallest, so stop there
     !,
-    z3_model(Model),
-    memberchk(m = M, Model.constants).
+    (   Status == l_true, z3_model(Model)
+    ->  memberchk(m = M, Model.constants),
+        Answer = shift(S)-multiplier(M)
+    ;   Answer = unknown
+    ).
 
 % ------------------------------------------------------------------------------------------------
 
@@ -213,6 +223,15 @@ expected(divide_by_3, shift(9)-multiplier(171)).
 test(answers, [forall(expected(Name, Expected))]) :-
     example(Name, Answer),
     assertion(Answer == Expected).
+
+% With a timeout too short to decide, an answer may be unknown, but not wrong.
+test(timeout, [ forall(member(Name, [popcount, average, abs_negative, divide_by_3])),
+                cleanup(z3_set_timeout(0)) ]) :-
+    z3_reset,
+    z3_set_timeout(1),
+    example(Name, Answer),
+    expected(Name, Expected),
+    assertion(memberchk(Answer, [Expected, unknown])).
 
 % Z3 picks the values; check in Prolog that they are a real counterexample.
 test(midpoint) :-

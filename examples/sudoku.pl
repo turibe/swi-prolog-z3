@@ -21,6 +21,8 @@
 %%     ?- run_tests(sudoku_examples).
 %% or solve a puzzle of your own, given as nine strings, with . or 0 for an empty cell:
 %%     ?- solve(["53..7....", "6..195...", ...], Rows).
+%%
+%% If Z3 cannot decide, as after a timeout set with z3_set_timeout/1, the answer is unknown.
 
 :- module(sudoku_examples, [
               example/1,          % example(?Name): runs the example called Name, printing it
@@ -114,7 +116,10 @@ push_rules :-
     push_groups.
 
 % The rules are pushed as one formula, a conjunction, so Z3 checks them once, not 27 times.
-push_groups :- push_groups(l_true).
+% Succeeds too when Z3 cannot decide, like z3_push/1.
+push_groups :-
+    push_groups(Status),
+    memberchk(Status, [l_true, l_undef]).
 
 push_groups(Status) :-
     findall(Distinct, ( group(_, Cells), distinct_cells(Cells, Distinct) ), Rules),
@@ -122,14 +127,29 @@ push_groups(Status) :-
     z3_push(All, Status).
 
 %! push_puzzle(+Puzzle) is semidet.
-%  Pushes the rules and the clues of Puzzle. Fails if it has no solution.
+%  Pushes the rules and the clues of Puzzle. Fails if Z3 finds that it has no solution. Raises a
+%  domain_error if Puzzle is not nine rows of nine characters, each 1 to 9, . or 0.
 %  The clues go first: Z3 checks the formulas at each push, and finding a grid for the rules alone,
 %  with no clues, takes it about a second, against a tenth of a second for the rules after the clues.
 push_puzzle(Puzzle) :-
+    check_puzzle(Puzzle),
     declare_digits,
     clues(Puzzle, Clues),
     maplist(z3_push, Clues),
     push_groups.
+
+check_puzzle(Puzzle) :-
+    must_be(list, Puzzle),
+    (   length(Puzzle, 9) -> true ; domain_error(sudoku_puzzle, Puzzle) ),
+    maplist(check_row, Puzzle).
+
+check_row(Row) :-
+    (   string_chars(Row, Chars),
+        length(Chars, 9),
+        forall(member(Char, Chars), sub_atom('.0123456789', _, 1, _, Char))
+    ->  true
+    ;   domain_error(sudoku_row, Row)
+    ).
 
 conjunction([F], F) :- !.
 conjunction([F | Fs], F and G) :- conjunction(Fs, G).
@@ -165,7 +185,7 @@ different_from(Rows, Different) :-
     Different =.. [or | Differences].
 
 %! solve(+Puzzle, -Rows) is semidet.
-%  Rows is a solution of Puzzle. Fails if it has none. The solver is left as it was: findall/3
+%  Rows is a solution of Puzzle, or unknown if Z3 cannot decide. Fails if it has none. The solver is left as it was: findall/3
 %  undoes the pushes, so the clues of one puzzle do not constrain the next.
 solve(Puzzle, Rows) :-
     findall(R, push_solution(Puzzle, R), [Rows]).
@@ -173,10 +193,21 @@ solve(Puzzle, Rows) :-
 % Like solve/2, but the rules and clues stay pushed.
 push_solution(Puzzle, Rows) :-
     push_puzzle(Puzzle),
-    model_rows(Rows).
+    solution_rows(Rows).
+
+% The grid for the formulas pushed. Fails if there is none, and Rows is unknown if Z3 cannot say.
+% (z3_push/1 also succeeds when Z3 cannot decide, so that is checked here.)
+solution_rows(Rows) :-
+    (   model_rows(Found)
+    ->  Rows = Found
+    ;   z3_check(Status),
+        Status \== l_false,
+        Rows = unknown
+    ).
 
 %! count_solutions(+Puzzle, +Limit, -Count) is det.
 %  Count is the number of solutions of Puzzle, if there are at most Limit; more(Limit) otherwise.
+%  If Z3 cannot decide, Count is at_least(N) after N solutions, or unknown if none was found.
 %  Each solution found is ruled out, and Z3 is asked for another, until there are none left.
 %  (z3_push/2 gives the status, where z3_push/1 would fail once no solution is left.)
 count_solutions(Puzzle, Limit, Count) :-
@@ -184,7 +215,10 @@ count_solutions(Puzzle, Limit, Count) :-
 
 count_from_first(Puzzle, Limit, Count) :-
     (   push_solution(Puzzle, Rows)
-    ->  count_more(Rows, 1, Limit, Count)
+    ->  (   Rows == unknown
+        ->  Count = unknown
+        ;   count_more(Rows, 1, Limit, Count)
+        )
     ;   Count = 0
     ).
 
@@ -192,13 +226,14 @@ count_from_first(Puzzle, Limit, Count) :-
 count_more(Rows, N, Limit, Count) :-
     different_from(Rows, Different),
     z3_push(Different, Status),
-    (   Status \== l_true
+    (   Status == l_false
     ->  Count = N
-    ;   N >= Limit
+    ;   Status == l_true, N >= Limit
     ->  Count = more(Limit)
-    ;   model_rows(Next),
-        N1 is N + 1,
+    ;   Status == l_true, model_rows(Next)
+    ->  N1 is N + 1,
         count_more(Next, N1, Limit, Count)
+    ;   Count = at_least(N)
     ).
 
 %! print_grid(+Rows) is det.
@@ -280,20 +315,26 @@ question(impossible,
 question(diagonals,
          "Fill an empty grid so that both diagonals, too, have nine different digits.").
 
-answer(classic, grid(Rows)) :-
+answer(classic, Answer) :-
     puzzle(classic, Puzzle),
-    solve(Puzzle, Rows).
+    solve(Puzzle, Rows),
+    grid_answer(Rows, Answer).
 
-answer(hardest, grid(Rows)) :-
+answer(hardest, Answer) :-
     puzzle(hardest, Puzzle),
-    solve(Puzzle, Rows).
+    solve(Puzzle, Rows),
+    grid_answer(Rows, Answer).
 
 % Find the solution, rule it out, and check that nothing is left.
 answer(unique, Answer) :-
     puzzle(hardest, Puzzle),
     push_solution(Puzzle, Rows),
-    different_from(Rows, Different),
-    (   z3_is_consistent(Different) -> Answer = no ; Answer = yes ).
+    (   Rows == unknown
+    ->  Answer = unknown
+    ;   different_from(Rows, Different),
+        z3_push(Different, Status),
+        unique_answer(Status, Answer)
+    ).
 
 answer(few_clues, Count) :-
     puzzle(few_clues, Puzzle),
@@ -306,17 +347,27 @@ answer(impossible, Conflicting) :-
     puzzle(impossible, Puzzle),
     push_rules,
     clues(Puzzle, Clues),
-    z3_explain(Clues, Core),
-    maplist(clue_cell, Core, Conflicting).
+    (   z3_explain(Clues, Core)
+    ->  maplist(clue_cell, Core, Conflicting)
+    ;   Conflicting = unknown
+    ).
 
 % A variant is one more rule: here, two more groups.
-answer(diagonals, grid(Rows)) :-
+answer(diagonals, Answer) :-
     push_rules,
     findall(Cell, ( index(I), cell(I, I, Cell) ), Down),
     findall(Cell, ( index(I), C is 10 - I, cell(I, C, Cell) ), Up),
     distinct_cells(Down),
     distinct_cells(Up),
-    model_rows(Rows).
+    solution_rows(Rows),
+    grid_answer(Rows, Answer).
+
+grid_answer(unknown, unknown) :- !.
+grid_answer(Rows, grid(Rows)).
+
+unique_answer(l_false, yes).
+unique_answer(l_true, no).
+unique_answer(l_undef, unknown).
 
 % ------------------------------------------------------------------------------------------------
 
@@ -384,6 +435,32 @@ test(solve_repeatedly) :-
     assertion(valid(Rows2, Hardest)),
     assertion(Rows3 == Rows1),
     assertion(Count == 1).
+
+test(malformed, [forall(member(Row, ["53..7.....", "5 3..7...", "53..7...", "53..x...."])),
+                 error(domain_error(sudoku_row, Row))]) :-
+    puzzle(classic, [_ | Rows]),
+    solve([Row | Rows], _).
+
+test(wrong_number_of_rows, [error(domain_error(sudoku_puzzle, _))]) :-
+    puzzle(classic, [_ | Rows]),
+    solve(Rows, _).
+
+% With a timeout too short to decide, an answer may be unknown, but not wrong.
+test(timeout, [cleanup(z3_set_timeout(0))]) :-
+    z3_reset,
+    z3_set_timeout(1),
+    forall(question(Name, _),
+           (   assertion(example(Name, _)),
+               forall(example(Name, Answer), assertion(acceptable(Name, Answer)))
+           )).
+
+acceptable(_, unknown) :- !.
+acceptable(classic, grid(Rows)) :- puzzle(classic, P), valid(Rows, P).
+acceptable(hardest, grid(Rows)) :- puzzle(hardest, P), valid(Rows, P).
+acceptable(diagonals, grid(Rows)) :- valid(Rows, []).
+acceptable(unique, yes).
+acceptable(few_clues, Count) :- memberchk(Count, [2, at_least(1)]).
+acceptable(impossible, Conflicting) :- memberchk(cell(1, 7) = 8, Conflicting).
 
 test(diagonals) :-
     example(diagonals, grid(Rows)),
