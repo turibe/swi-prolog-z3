@@ -57,7 +57,7 @@ to add next to the others.
 Each file has unit tests of its answers. Run them by name (the names are in the table below):
 
 ```bash
-swipl -g "run_tests(string_examples)" -t halt examples/strings.pl
+swipl -g "use_module(examples/strings), run_tests(string_examples)" -t halt
 ```
 
 or, from inside `swipl`, after loading the file:
@@ -77,7 +77,7 @@ for e in strings:string_examples arrays:array_examples algebraic_numbers:algebra
          datatypes:datatype_examples sudoku:sudoku_examples knights_knaves:knights_knaves \
          bit_tricks:bit_tricks \
          einstein:einstein; do
-  swipl -g "run_tests(${e#*:})" -t halt "examples/${e%%:*}.pl"
+  swipl -g "use_module(examples/${e%%:*}), run_tests(${e#*:})" -t halt
 done
 ```
 
@@ -103,7 +103,7 @@ done
 | [`einstein.pl`](einstein.pl) | The Einstein (zebra) puzzle, with enumeration sorts. Also `make einstein` | `einstein` | 0.4 s |
 | [`pigeonhole.pl`](pigeonhole.pl) | The pigeonhole problem with the low-level `z3_swi_foreign` API, timed for increasing sizes | — | 1.5 s |
 
-Two of them take arguments or work differently:
+Three of them take arguments or work differently:
 
 - `pigeonhole.pl` takes the largest size to try, 9 by default; each size takes roughly twice as long as
   the one before:

@@ -80,8 +80,12 @@ claim_formula(Claim, F) :-
 
 %! solve(+People, +Statements, -Kinds) is det.
 %  Kinds lists Person-Kind for each of People, with Kind knight, knave, or either when the statements
-%  allow both. Kinds is impossible when no assignment of kinds fits the statements.
+%  allow both. Kinds is impossible when no assignment of kinds fits the statements. The solver is
+%  left as it was: findall/3 undoes the pushes, so one puzzle does not constrain the next.
 solve(People, Statements, Kinds) :-
+    findall(K, push_and_solve(People, Statements, K), [Kinds]).
+
+push_and_solve(People, Statements, Kinds) :-
     maplist(statement_formula, Statements, Formulas),
     (   maplist(z3_push, Formulas)
     ->  maplist(kind, People, Kinds)
@@ -184,6 +188,14 @@ expected(road, yes).
 test(answers, [forall(expected(Name, Expected))]) :-
     example(Name, Answer),
     assertion(Answer == Expected).
+
+% One puzzle leaves nothing behind for the next, in the same query.
+test(solve_repeatedly) :-
+    z3_reset,
+    solve([a, b], [says(a, knave(a) and knave(b))], Kinds1),
+    solve([a], [says(a, knight(a))], Kinds2),
+    assertion(Kinds1 == [a-knave, b-knight]),
+    assertion(Kinds2 == [a-either]).
 
 % Asking the guard directly does not work: a knave's yes means no.
 test(direct_question_fails) :-

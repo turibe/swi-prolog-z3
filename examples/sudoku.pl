@@ -40,10 +40,11 @@
 
 %! example(?Name, -Answer) is nondet.
 %  Answer is the result of the example Name, computed from a fresh solver.
+%  findall/3 undoes the pushes, so the formulas of one example do not affect what follows.
 example(Name, Answer) :-
     question(Name, _),
     z3_reset,
-    answer(Name, Answer).
+    findall(A, answer(Name, A), [Answer]).
 
 %! example(?Name) is nondet.
 %  Runs the example Name, printing its question and answer.
@@ -82,11 +83,14 @@ digit_value(D, Value) :-
     ;   atom_concat(d, D, Value)
     ).
 
-% Enumeration sorts are not undone on backtracking, and z3_reset/0 forgets them, so each example
-% declares digit again after its reset.
+% Enumeration sorts are not undone on backtracking, and can't be declared twice; z3_reset/0 forgets
+% them. So digit is declared only if it is not there yet.
 declare_digits :-
-    findall(V, ( index(D), digit_value(D, V) ), Values),
-    z3_declare_enum(digit, Values).
+    (   z3_enum_declarations(Enums), memberchk((d1/0):digit, Enums)
+    ->  true
+    ;   findall(V, ( index(D), digit_value(D, V) ), Values),
+        z3_declare_enum(digit, Values)
+    ).
 
 % Each row, column and box is a group of nine cells that must all differ.
 group(row(R), Cells) :- index(R), findall(Cell, ( index(C), cell(R, C, Cell) ), Cells).
@@ -161,8 +165,13 @@ different_from(Rows, Different) :-
     Different =.. [or | Differences].
 
 %! solve(+Puzzle, -Rows) is semidet.
-%  Rows is a solution of Puzzle. Fails if it has none.
+%  Rows is a solution of Puzzle. Fails if it has none. The solver is left as it was: findall/3
+%  undoes the pushes, so the clues of one puzzle do not constrain the next.
 solve(Puzzle, Rows) :-
+    findall(R, push_solution(Puzzle, R), [Rows]).
+
+% Like solve/2, but the rules and clues stay pushed.
+push_solution(Puzzle, Rows) :-
     push_puzzle(Puzzle),
     model_rows(Rows).
 
@@ -171,7 +180,10 @@ solve(Puzzle, Rows) :-
 %  Each solution found is ruled out, and Z3 is asked for another, until there are none left.
 %  (z3_push/2 gives the status, where z3_push/1 would fail once no solution is left.)
 count_solutions(Puzzle, Limit, Count) :-
-    (   solve(Puzzle, Rows)
+    findall(N, count_from_first(Puzzle, Limit, N), [Count]).
+
+count_from_first(Puzzle, Limit, Count) :-
+    (   push_solution(Puzzle, Rows)
     ->  count_more(Rows, 1, Limit, Count)
     ;   Count = 0
     ).
@@ -279,7 +291,7 @@ answer(hardest, grid(Rows)) :-
 % Find the solution, rule it out, and check that nothing is left.
 answer(unique, Answer) :-
     puzzle(hardest, Puzzle),
-    solve(Puzzle, Rows),
+    push_solution(Puzzle, Rows),
     different_from(Rows, Different),
     (   z3_is_consistent(Different) -> Answer = no ; Answer = yes ).
 
@@ -357,6 +369,21 @@ consistent(Clues) :-
     maplist(z3_push, Clues),
     push_groups(Status),
     Status == l_true.
+
+% One puzzle, or example, leaves nothing behind for the next, in the same query.
+test(solve_repeatedly) :-
+    z3_reset,
+    puzzle(classic, Classic),
+    puzzle(hardest, Hardest),
+    example(diagonals, _),
+    solve(Classic, Rows1),
+    solve(Hardest, Rows2),
+    solve(Classic, Rows3),
+    count_solutions(Classic, 2, Count),
+    assertion(valid(Rows1, Classic)),
+    assertion(valid(Rows2, Hardest)),
+    assertion(Rows3 == Rows1),
+    assertion(Count == 1).
 
 test(diagonals) :-
     example(diagonals, grid(Rows)),
