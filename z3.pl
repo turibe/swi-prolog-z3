@@ -79,7 +79,6 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
 
 :- use_module(type_inference, [
                   mappable_symbol/1,
-                  builtin_constant/1,
                   quantifier/3,
                   typecheck_term/5
               ]).
@@ -93,6 +92,8 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
                   z3_declare_types_for_symbols/3,
                   z3_enum_declarations_assoc/2,
                   z3_datatype_declarations_assoc/2,
+                  add_datatype_declarations/3,
+                  check_enum_values/1,
                   z3_expand_term/2
                   ]
              ).
@@ -198,13 +199,6 @@ z3_declare_enum(N,V) :- check_enum_values(V),
                         z3_declare_enum(H,N,V),
                         add_datatype_functions_to_type_map(H).
 
-% Raises a permission_error if one of Values already means something else.
-check_enum_values(Values) :-
-    (   is_list(Values), member(V, Values), atom(V), builtin_constant(V)
-    ->  permission_error(declare, constant, V)
-    ;   true
-    ).
-
 %! z3_declare_datatype(+Name, +Constructors) is det.
 %  Declares the algebraic datatype Name, with Constructors: each an atom, or a term C(Field:Sort, ...),
 %  where a Sort can be Name itself, for a recursive datatype. For each constructor C, this declares C,
@@ -246,10 +240,8 @@ datatype_function_name(C, Name) :-
 % Adds the functions of the datatypes (and enumerations) of H to the current type map, which
 % otherwise only gets them at the first push of a query.
 add_datatype_functions_to_type_map(H) :-
-    z3_datatype_declarations_assoc(H, New),
     get_type_inference_map(Map0),
-    assoc_to_list(New, Pairs),
-    foldl([K-V, M0, M]>>put_assoc(K, M0, V, M), Pairs, Map0, Map),
+    add_datatype_declarations(H, Map0, Map),
     set_type_inference_map(Map).
 
 %! z3_datatypes(-Datatypes) is det.
@@ -727,16 +719,7 @@ solve(L, M) :- maplist(z3_push, L), z3_model(M).
 %  Evaluates the expression in a current model. CompletionFlag is one of `true, false`.
 z3_eval(Expression, Completion, Result) :-
     \+ is_list(Expression), !,
-    resolve_solver_depth(_),
-    get_global_handle(S),
-    z3_check(S, l_true),
-    replace_var_attributes(Expression, E0),
-    typed_numerals(E0, E1),
-    setup_call_cleanup(
-        z3_get_model(S, Model),
-        z3_model_eval(S, Model, E1, Completion, Result),
-        z3_free_model(S, Model)
-    ).
+    z3_eval_list([Expression], Completion, [Result]).
 z3_eval(L, C, R) :-
     is_list(L), !,
     z3_eval_list(L, C, R).
