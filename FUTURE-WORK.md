@@ -8,7 +8,7 @@ functions, bit vectors, arithmetic (nonlinear too, with exact irrational values 
 logic and equality, pseudo-Boolean `atleast`/`atmost`, strings, arrays, quantifiers and IEEE floating
 point; unsat cores, explanations and relaxations, optimization, timeouts and interrupts; SMT-LIB2 import
 and export; algebraic datatypes; and Prolog variables in formulas, with `z3_label/1`. Still open:
-items 11 and 12, the leftovers listed under the items that are done, and items 13 to 17, 24 and 28.
+items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24 and 28.
 
 ## Gaps in what is already there
 
@@ -170,22 +170,21 @@ declarations behind; and with 9.1.21, a clause that registers an undo goal and t
 VM. The branch has a minimal reproduction (`test/undo_lost.pl`) and an issue description
 (`test/undo_lost_issue.md`) for the SWI-Prolog maintainers. Revisit when `undo/1` is reliable.
 
-### 14. Enumeration sorts in the stateful REPL (small)
+### 14. Enumeration sorts in the stateful REPL (done)
 
-`stateful_repl.pl` has no command to declare an enumeration sort, and `decl/1` shows Z3's sort names
-(`'Int'`) next to the Prolog ones (`int`).
+`declare_enum/2` declares one, and `decl/1` shows sorts as they are written in formulas. Leftovers:
+`add_smtlib2/1` does not declare the enumeration sorts and datatypes of a script in the REPL, there is no
+command for other datatypes, and `save_formulas/1` saves the formulas only.
 
-### 15. Quieter error output in the tests (small)
+### 15. Quieter error output in the tests (done)
 
-`make test` prints about 40 expected `ERROR:` and `INFO:` lines from tests of error handling, which the C
-code writes straight to stderr. A flag to turn these messages off, or routing them through Prolog's
-message system, would let the tests hide them.
+The C code prints its messages to Prolog's `user_error`, not C's `stderr`, so `make test` can have the
+test framework hide those of tests that pass, and show those of tests that fail.
 
-### 16. Tests that depend on what is loaded (small)
+### 16. Tests that depend on what is loaded (done)
 
-Two `finalize_memory` tests fail when `z3_swi_foreign.pl` is loaded without `z3.pl` (for example, when
-running all the tests from `examples/pigeonhole.pl`); `make test`, which loads both, passes. The cause is
-not known yet.
+The tests of `z3_swi_foreign.pl` now pass without `z3.pl`. The `finalize_memory` tests relied on `z3.pl`'s
+global handle: with no live handle, finalizing succeeds.
 
 ### 17. The `:` operator (design)
 
@@ -279,6 +278,6 @@ inference and the other passes over a formula in Prolog would need the same.
 
 ## Suggested order
 
-With 6 and 10 done, the small items, 14 to 16, can be done at any time, and parametric datatypes
-(a leftover of 6) when needed; 11 when
-independent queries on shared declarations are needed; and 13 when SWI-Prolog's `undo/1` is fixed.
+Parametric datatypes (a leftover of 6) when needed; 11 when independent queries on shared declarations are
+needed; 28 if formulas that repeat large subterms turn out to be common; and 13 when SWI-Prolog's `undo/1` is
+fixed.

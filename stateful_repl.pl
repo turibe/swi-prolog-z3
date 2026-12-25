@@ -3,6 +3,7 @@
 
 :- module(stateful_repl, [
               add/1,
+              declare_enum/2,
               asserted/1, formulas/1,
               reset/0,
               declarations/1,
@@ -64,6 +65,7 @@ only if it is consistent with the formulas added before; otherwise it fails and 
                   z3_new_handle/1,
                   z3_remove_declaration/3,
                   z3_check/2,
+                  z3_declare_enum/3,
                   z3_reason_unknown/2,
                   z3_set_timeout/2,
                   z3_solver_pop/3,
@@ -77,7 +79,8 @@ only if it is consistent with the formulas added before; otherwise it fails and 
                   z3_declare_types_for_symbols/3,
                   ground_version/3,
                   remove_type_annotations/2,
-                  z3_expand_term/2
+                  z3_expand_term/2,
+                  z3_datatype_declarations_assoc/2
               ]).
 
 :- use_module(type_inference, [
@@ -101,6 +104,7 @@ only if it is consistent with the formulas added before; otherwise it fails and 
 z3_help :- format(
           "Z3 repl help:
            add(F)              Add formula F; fails, changing nothing, if F is inconsistent or ill-typed
+           declare_enum(N, Vs) Declare the enumeration sort N, with the values Vs
            implied(F)          Check if F is implied by the formulas added so far (also implies/1)
            consistent(F)       Check if F is consistent with the formulas added so far
            model(M)            Get a model of the formulas added so far
@@ -149,7 +153,8 @@ clear_globals :- (nb_current(repl_handle, H) -> (
                  ; true),
                  empty_assoc(Empty),
                  set_type_map(Empty),
-                 set_recorded_formulas([]).
+                 set_recorded_formulas([]),
+                 nb_setval(repl_enums, []).
 
 
 reset_globals :- clear_globals,
@@ -217,12 +222,22 @@ add_formula(F) :- push_formula(F, NewMap, NewSymbols, Status),
                   )).
 
 %! decl(-M)
-%  Get all declarations, in both prolog and Z3 versions.
+%  Get all declarations, in both prolog and Z3 versions. Z3 has the result sorts only: f/1:int. Sorts are
+%  written as in formulas.
 decl(M) :-
     get_repl_handle(H),
-    z3_declarations(H, Z),
+    z3_declarations(H, Z0),
+    maplist([Symbol:S0, Symbol:S]>>prolog_sort(S0, S), Z0, Z),
     declarations(D),
     M = {z3:Z, pl:D}.
+
+% prolog_sort(+Z3Sort, -Sort): the sort with Z3's name Z3Sort, such as 'Int', as written in formulas.
+prolog_sort('Int', Sort) :- !, Sort = int.
+prolog_sort('Real', Sort) :- !, Sort = real.
+prolog_sort('Bool', Sort) :- !, Sort = bool.
+prolog_sort('String', Sort) :- !, Sort = string.
+prolog_sort(array(I0, V0), Sort) :- !, Sort = array(I, V), prolog_sort(I0, I), prolog_sort(V0, V).
+prolog_sort(Sort, Sort).
 
 %% user-visible:
 
@@ -230,6 +245,30 @@ decl(M) :-
 %  Adds formula F, if it is well typed and consistent with the formulas added so far; otherwise
 %  fails, and nothing changes. Shortcut for add_formula/1.
 add(F) :- add_formula(F).
+
+%! declare_enum(+Name, +Values) is det.
+%  Declares the enumeration sort Name, with the given list of Values, for the formulas added from now on.
+%  It is kept until reset/0; save_formulas/1 does not save it. Declaring it again with the same values
+%  does nothing; with others, or if one of Values is already the name of a constant, it raises a
+%  `permission_error`.
+declare_enum(Name, Values) :-
+    get_repl_handle(H),
+    get_type_map(Map0),
+    nb_getval(repl_enums, Enums),
+    (   memberchk(Name-_, Enums)
+    ->  z3_declare_enum(H, Name, Values)            % checks that the values are the same
+    ;   (   member(V, Values), get_assoc(V/0, Map0, _)
+        ->  permission_error(declare, constant, V)
+        ;   true
+        ),
+        z3_declare_enum(H, Name, Values),
+        z3_datatype_declarations_assoc(H, New),
+        assoc_to_list(New, Pairs),
+        foldl([K-T, M0, M]>>put_assoc(K, M0, T, M), Pairs, Map0, Map),
+        set_type_map(Map),
+        append(Enums, [Name-Values], Enums1),
+        nb_setval(repl_enums, Enums1)
+    ).
 
 %! asserted(-List) is det.
 %  List is the formulas added so far, in the order added.
@@ -345,14 +384,19 @@ via_z3pl(Formulas, Predicate, Subset) :-
     include_positions(Formulas, 1, Found, Subset).
 
 % via_z3pl_goal(+Goal, +Template, -Result): runs Goal with z3.pl, with the formulas added so far
-% pushed first, in order, and the REPL's timeout; Result is Template's copy. The pushes are undone by
+% pushed first, in order, its enumeration sorts, and its timeout; Result is Template's copy. The pushes are undone by
 % findall/3, so z3.pl's own formulas are unaffected. Fails if Goal fails.
 via_z3pl_goal(Goal, Template, Result) :-
     get_recorded_formulas(Recorded),
+    nb_getval(repl_enums, Enums),
     repl_timeout(Ms),
     ( nb_current(z3_timeout, Old) -> true ; Old = 0 ),
     setup_call_cleanup(z3:z3_set_timeout(Ms),
-                       findall(Template, ( maplist(z3_push, Recorded), Goal ), Found),
+                       findall(Template,
+                               ( forall(member(Name-Values, Enums), z3:z3_declare_enum(Name, Values)),
+                                 maplist(z3_push, Recorded),
+                                 Goal ),
+                               Found),
                        z3:z3_set_timeout(Old)),
     Found = [Result].
 
@@ -439,6 +483,38 @@ test(bit_vector_numerals) :-
      add(x:bv(8) = 200),
      implied(bvadd(x, 56) = 0),
      \+ add(x <> 256).
+
+test(declare_enum) :-
+     reset,
+     z3:free_globals,                           % explain/2 below needs z3.pl's handle; it makes one
+     add(n:int > 0),
+     declare_enum(tint, [cyan, magenta, yellow]),
+     declare_enum(tint, [yellow, cyan, magenta]),
+     add(t:tint <> cyan),
+     add(t <> yellow),
+     implied(t = magenta),
+     \+ add(t = n),
+     model(M), assertion(memberchk(t=magenta, M.constants)),
+     explain([t = cyan, n = 1], Core), assertion(Core == [t = cyan]),
+     reset,
+     add(cyan:int = 1).                         % reset removes it
+
+test(declare_enum_other_values, [error(permission_error(declare, datatype, tint))]) :-
+     reset,
+     declare_enum(tint, [cyan, magenta, yellow]),
+     declare_enum(tint, [cyan]).
+
+test(declare_enum_value_in_use, [error(permission_error(declare, constant, cyan))]) :-
+     reset,
+     add(cyan:int > 0),
+     declare_enum(tint2, [cyan]).
+
+test(decl_sorts) :-
+     reset,
+     add(x:int > 1 and f(y:real) = b:bv(8) and a:array(int, bool) = a and s = "a"),
+     decl({z3:Z, pl:_}),
+     msort(Z, Sorted),
+     assertion(Sorted == [(a/0):array(int, bool), (b/0):bv(8), (f/1):bv(8), (s/0):string, (x/0):int, (y/0):real]).
 
 test(implied_and_consistent) :-
      reset,

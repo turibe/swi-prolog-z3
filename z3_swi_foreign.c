@@ -1,5 +1,6 @@
 
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
@@ -45,9 +46,35 @@
 
 // #define DEBUG(...) do {fprintf(stderr, "DEBUG: "); fprintf(stderr, __VA_ARGS__) ; fflush(stderr); } while (false)
 #define DEBUG(...) {}
-#define INPROGRESS(...) do {fprintf(stderr, "INPROGRESS: "); fprintf(stderr, __VA_ARGS__); fflush(stderr);} while (false)
-#define ERROR(...) do {fprintf(stderr, "ERROR: "); fprintf(stderr, __VA_ARGS__); fflush(stderr);} while (false)
-#define INFO(...) do {fprintf(stderr, "INFO: "); fprintf(stderr, __VA_ARGS__); fflush(stderr);} while (false)
+#define ERROR(...) message("ERROR: ", __VA_ARGS__)
+#define INFO(...) message("INFO: ", __VA_ARGS__)
+
+// Prints a message to Prolog's user_error rather than C's stderr, so that Prolog code can redirect it, as
+// the test framework does to hide the output of tests that pass. The text is UTF-8.
+static void message(const char *prefix, const char *format, ...) __attribute__((format(printf, 2, 3)));
+
+static void message(const char *prefix, const char *format, ...) {
+  char buffer[1024];
+  char *text = buffer;
+  va_list args;
+  va_start(args, format);
+  int length = vsnprintf(buffer, sizeof buffer, format, args);
+  va_end(args);
+  if (length >= (int) sizeof buffer && (text = malloc((size_t) length + 1)) != NULL) { // too long for buffer
+    va_start(args, format);
+    vsnprintf(text, (size_t) length + 1, format, args);
+    va_end(args);
+  }
+  if (text == NULL) text = buffer;   // out of memory: print what fits
+  if (PL_thread_self() == -1) {      // the thread that runs checks (see run_check) has no Prolog streams
+    fprintf(stderr, "%s%s", prefix, text);
+  }
+  else {
+    Sfprintf(Suser_error, "%s%Us", prefix, text);
+    Sflush(Suser_error);
+  }
+  if (text != buffer) free(text);
+}
 
 #define CHECK_ARITY(symbol, expected, arity) do {if (arity != expected) {ERROR("%s should have arity %d but has arity %lu\n", symbol, expected, arity); return NULL; }} while (false)
 
@@ -253,7 +280,7 @@ void free_handle_contents(handle h);
 
 void z3_swi_error_handler(Z3_context ctx, Z3_error_code e) {
   Z3_string msg = Z3_get_error_msg(ctx, e);
-  fprintf(stderr, "Z3 ERROR: code %d %s\n", (int) e, msg);
+  message("Z3 ERROR: ", "code %d %s\n", (int) e, msg);
 }
 
 void initialize_handle(handle handle) {
@@ -1104,7 +1131,7 @@ Z3_symbol mk_symbol(Z3_context ctx, term_t pl_term) {
   }
   case PL_VARIABLE: {
     char *chars;
-    int res = PL_get_chars(pl_term, &chars, CVT_WRITE);
+    int res = PL_get_chars(pl_term, &chars, CVT_WRITE | REP_UTF8);
     if (!res) return NULL;
     DEBUG("mk_symbol got variable %s\n", chars);
     Z3_symbol s = Z3_mk_string_symbol(ctx, chars);
@@ -1133,7 +1160,7 @@ Z3_symbol mk_symbol(Z3_context ctx, term_t pl_term) {
   }
   default: {
     char *fchars = NULL;
-    int res = PL_get_chars(pl_term, &fchars, CVT_WRITE);
+    int res = PL_get_chars(pl_term, &fchars, CVT_WRITE | REP_UTF8);
     ERROR("error making symbol %s, term type is %d\n", res ? fchars : NULL, term_type);
     return NULL;
   }
@@ -2861,7 +2888,7 @@ static foreign_t z3_assert_foreign_locked(handle h, term_t handle_term, term_t f
 
   if (z3_formula == NULL) {
     char *formula_string;
-    rval = PL_get_chars(formula, &formula_string, CVT_WRITE);
+    rval = PL_get_chars(formula, &formula_string, CVT_WRITE | REP_UTF8);
     if (!rval) {
       ERROR("z3_assert/2: PL_get_chars failed");
       return FALSE;
@@ -2876,7 +2903,7 @@ static foreign_t z3_assert_foreign_locked(handle h, term_t handle_term, term_t f
   Z3_sort_kind kind = Z3_get_sort_kind(h->ctx, formula_sort);
   if (kind != Z3_BOOL_SORT) {
     char * formula_string;
-    rval = PL_get_chars(formula, &formula_string, CVT_WRITE);
+    rval = PL_get_chars(formula, &formula_string, CVT_WRITE | REP_UTF8);
     if (!rval) {
       ERROR("PL_get_chars failed\n");
       return FALSE;
@@ -3303,7 +3330,7 @@ Z3_func_decl make_function_declaration(handle h, const term_t formula, term_t ra
 
    /*
    char *formula_string;
-   res = PL_get_chars(formula, &formula_string, CVT_WRITE);
+   res = PL_get_chars(formula, &formula_string, CVT_WRITE | REP_UTF8);
    if (res) {
      INFO("Argument to make_function_declaration: %s\n", formula_string);
    }
@@ -3315,7 +3342,7 @@ Z3_func_decl make_function_declaration(handle h, const term_t formula, term_t ra
    res = PL_get_name_arity(formula, &name, &arity);
    if (!res || !PL_is_ground(formula)) {
      char *formula_string = NULL;
-     if (PL_get_chars(formula, &formula_string, CVT_WRITE)) {
+     if (PL_get_chars(formula, &formula_string, CVT_WRITE | REP_UTF8)) {
        ERROR("Bad argument to make_function_declaration: %s\n", formula_string);
      }
      return NULL;
@@ -3337,7 +3364,7 @@ Z3_func_decl make_function_declaration(handle h, const term_t formula, term_t ra
 
      /*
      char *formula_string;
-     if (PL_get_chars(a, &formula_string, CVT_WRITE)) {
+     if (PL_get_chars(a, &formula_string, CVT_WRITE | REP_UTF8)) {
         INFO("Calling mk_sort for domain %s\n", formula_string);
       }
      */
@@ -3354,10 +3381,10 @@ Z3_func_decl make_function_declaration(handle h, const term_t formula, term_t ra
    if (range_sort == NULL) {
      ERROR("Got null for range_sort\n");
      char *fchars;
-     int res = PL_get_chars(formula, &fchars, CVT_WRITE);
+     int res = PL_get_chars(formula, &fchars, CVT_WRITE | REP_UTF8);
      if (!res) fchars = NULL;
      ERROR("Formula: %s\n", fchars);
-     res = PL_get_chars(range_term, &fchars, CVT_WRITE);
+     res = PL_get_chars(range_term, &fchars, CVT_WRITE | REP_UTF8);
      if (!res) fchars = NULL;
      ERROR("Range: %s\n", fchars);
      free(domain);
@@ -3865,7 +3892,7 @@ Z3_sort mk_sort(handle h, term_t expression) {
         return FALSE;
       }
       char *formula_string;
-      if (PL_get_chars(a, &formula_string, CVT_WRITE)) {
+      if (PL_get_chars(a, &formula_string, CVT_WRITE | REP_UTF8)) {
         INFO("Calling mk_sort for subterm %s\n", formula_string);
       }
       subterms[n-1] = mk_sort(ctx, a); // datatypes use constructors, not subsorts.
@@ -3886,7 +3913,7 @@ Z3_sort mk_sort(handle h, term_t expression) {
   }
   default: {
     char *expression_string;
-    res = PL_get_chars(expression, &expression_string, CVT_WRITE);
+    res = PL_get_chars(expression, &expression_string, CVT_WRITE | REP_UTF8);
     ERROR("WARN - unimplemented mk_sort for %s\n", expression_string);
     return NULL;
   }
@@ -4619,7 +4646,7 @@ static Z3_ast fp_value_from_term(const handle h, decl_map declaration_map, const
   }
   if (!PL_is_number(value)) {
     char *text;
-    if (!PL_get_chars(value, &text, CVT_WRITE)) text = NULL;
+    if (!PL_get_chars(value, &text, CVT_WRITE | REP_UTF8)) text = NULL;
     ERROR("fp_value: %s should be a number, nan, inf or -inf\n", text ? text : "the value");
     return NULL;
   }
@@ -4871,7 +4898,7 @@ Z3_ast term_to_ast(const handle h, decl_map declaration_map, const term_t formul
       }
       if (!PL_is_atom(name_term)) {
         char *term_string = NULL;
-        int res = PL_get_chars(formula, &term_string, CVT_WRITE);
+        int res = PL_get_chars(formula, &term_string, CVT_WRITE | REP_UTF8);
         if (!res) term_string = NULL;
         ERROR("The C wrapper can only handle atoms on the lhs of \":\", got %s\n", term_string);
         return NULL;
@@ -4888,7 +4915,7 @@ Z3_ast term_to_ast(const handle h, decl_map declaration_map, const term_t formul
 
       /*
         char *formula_string;
-        if (PL_get_chars(range, &formula_string, CVT_WRITE) ) {
+        if (PL_get_chars(range, &formula_string, CVT_WRITE | REP_UTF8) ) {
            INFO("Calling mk_sort for range %s\n", formula_string);
         }
       */
@@ -4974,7 +5001,7 @@ Z3_ast term_to_ast(const handle h, decl_map declaration_map, const term_t formul
         int b;
         if (!PL_get_bool(head, &b)) {
           char *elem_string = NULL;
-          if (!PL_get_chars(head, &elem_string, CVT_WRITE)) elem_string = "?";
+          if (!PL_get_chars(head, &elem_string, CVT_WRITE | REP_UTF8)) elem_string = "?";
           ERROR("bv_numeral: %s is not a boolean\n", elem_string);
           free(bits);
           return NULL;
@@ -5175,7 +5202,7 @@ Z3_ast term_to_ast(const handle h, decl_map declaration_map, const term_t formul
   default: {
     char *formula_string;
     int type = PL_term_type(formula);
-    if (! PL_get_chars(formula, &formula_string, CVT_WRITE)) {
+    if (! PL_get_chars(formula, &formula_string, CVT_WRITE | REP_UTF8)) {
       ERROR("PL_get_chars failed in term_to_ast for unhandled Prolog term of type %d", type);
     }
     else {

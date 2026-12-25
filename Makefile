@@ -58,7 +58,7 @@ $(LIB): $(SRC) z3_kept.h
 	@$(FIX_Z3_PATH)
 
 test: $(LIB)
-	$(SWIPL) -g run_tests -t halt $(TEST_FILES)
+	$(SWIPL) -g "set_test_options([output(on_failure)]), run_tests" -t halt $(TEST_FILES)
 
 einstein: $(LIB)
 	$(SWIPL) -q examples/einstein.pl

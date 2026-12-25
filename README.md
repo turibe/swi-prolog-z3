@@ -129,8 +129,10 @@ M = model{constants:[a=2, b=0], functions:[]}.
 Unit tests can be run from the PL prompt with `?- run_tests.` , or with `make test`, which rebuilds the library if needed and then runs
 
 ```bash
-swipl -g run_tests -t halt z3.pl stateful_repl.pl z3_swi_foreign.pl
+swipl -g "set_test_options([output(on_failure)]), run_tests" -t halt z3.pl stateful_repl.pl z3_swi_foreign.pl
 ```
+
+The option hides the expected error messages of tests that pass.
 
 On macOS, `make leaks` checks the C code for memory leaks. It runs a workload that exercises most of
 `z3_swi_foreign.c` (`test/leaks.pl`) under macOS's `leaks` tool, and fails if any leaked block was
@@ -293,6 +295,7 @@ for example after a timeout), `F` is added, with a warning. `z3_help/0` lists th
 
 - Adding and asking:
   - `add(+F)`: add formula `F`.
+  - `declare_enum(+Name, +Values)`: declare an enumeration sort, kept until `reset/0`.
   - `implied(+F)` (or `implies/1`): `F` follows from the formulas added so far.
   - `consistent(+F)`: `F` is consistent with them. Like `implied/1`, it fails if Z3 cannot decide.
   - `model(-M)`: a model of the formulas added so far.
@@ -346,6 +349,7 @@ z3_declare_enum(+enum_name, +values_list)
 For example, `z3_declare_enum(fruit, [apple, banana, pear])`.
 Declaring one again with the same values does nothing; with other values, it raises a `permission_error`.
 The associated declarations can be listed with `z3_enum_declarations`.
+In the stateful REPL, use `declare_enum(fruit, [apple, banana, pear])` instead.
 To clear them, we must reset the entire Z3 context,
 with `z3_reset_context` (low-level), `z3_reset` (for `z3.pl`), or `reset` (for `stateful_repl.pl`).
 
