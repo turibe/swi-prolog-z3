@@ -70,7 +70,7 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
 
 :- use_module(type_inference_global_backtrackable, [
                   initialize_map/0 as initialize_type_inference_map,
-                  assert_type/2,
+                  assert_type/3,
                   assert_formula_list_types/1,
                   get_map/1 as get_type_inference_map,
                   set_map/1 as set_type_inference_map,
@@ -79,7 +79,8 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
 
 :- use_module(type_inference, [
                   mappable_symbol/1,
-                  quantifier/3
+                  quantifier/3,
+                  typecheck_term/5
               ]).
 
 :- use_module(z3_utils, [
@@ -394,11 +395,27 @@ optimal_model(Objectives, Model, Values) :-
     Conjunction =.. [and, true | Formulas],
     push_formula(Conjunction, types_only, l_true),  % types and declares the objectives' symbols
     ground_version(Objectives, Grounded, _),
-    remove_type_annotations(Grounded, Plain),
+    maplist(typed_objective, Grounded, Typed),
+    remove_type_annotations(Typed, Plain),
     get_global_handle(H),
     z3_optimize(H, Plain, l_true, Values, M),
     z3_swi_foreign:z3_model_lists(H, M, Model),
     z3_free_model(H, M).
+
+% Writes the bit-vector numerals of an objective, whose symbols have been typed, with int2bv/2.
+typed_objective(O, Typed) :-
+    O =.. [F, T | Weight],
+    typed_numerals(T, T1),
+    Typed =.. [F, T1 | Weight].
+
+% Term1 is Term with its bit-vector numerals written with int2bv/2, given the types of the formulas pushed
+% so far, or Term itself if it is ill-typed: Z3 may still accept it.
+typed_numerals(Term, Term1) :-
+    get_type_inference_map(Map),
+    (   typecheck_term(Term, _, Map, Term0, _)
+    ->  Term1 = Term0
+    ;   Term1 = Term
+    ).
 
 % A tautology that mentions an objective's expression, so typechecking gives its symbols types.
 objective_formula(minimize(T), T = T) :- !.
@@ -643,10 +660,10 @@ push_formula(Foriginal, Mode, Status) :-
     %% updates the type inference map:
     %% The status is not passed in, since failing for a given Status is not a type error. If either part
     %% fails, the changes to the type map are undone.
-    (   once(assert_type(FG, bool)),
+    (   assert_type(FG, bool, FGtyped),
         %% Only need to declare new symbols:
         exclude(>>({OldAssoc}/[X], get_assoc(X, OldAssoc, _Y)), Symbols, NewSymbols),
-        declare_and_push(H, NewSymbols, FG, Mode, S)
+        declare_and_push(H, NewSymbols, FGtyped, Mode, S)
     ->  Status = S
     ;   Status = l_type_error,
         get_type_inference_map_list(L),
@@ -683,7 +700,8 @@ z3_eval(Expression, Completion, Result) :-
     resolve_solver_depth(_),
     get_global_handle(S),
     z3_check(S, l_true),
-    replace_var_attributes(Expression, E1),
+    replace_var_attributes(Expression, E0),
+    typed_numerals(E0, E1),
     setup_call_cleanup(
         z3_get_model(S, Model),
         z3_model_eval(S, Model, E1, Completion, Result),
@@ -702,7 +720,8 @@ z3_eval_list(L, Completion, Result) :- must_be(list, L),
                                        resolve_solver_depth(_),
                                        get_global_handle(S),
                                        z3_check(S, l_true),
-                                       replace_var_attributes(L, L1),
+                                       replace_var_attributes(L, L0),
+                                       maplist(typed_numerals, L0, L1),
                                        setup_call_cleanup(
                                            z3_get_model(S, Model),
                                            maplist({Model, Completion}/[X]>>z3_model_eval(S, Model, X, Completion), L1, Result),
@@ -1235,6 +1254,27 @@ test(isint) :-
     z3_push(is_int(3.0)),
     \+ z3_push(is_int(2)), %% should give type error
     z3_push(is_int(2), l_type_error).
+
+% Plain integers are bit vectors where one is expected, and have to fit.
+test(bv_numerals) :-
+    z3_push(x:bv(8) = 200 and 100 = y:bv(8)),
+    z3_is_implied(bvadd(x, y) = 44),
+    z3_is_implied(bvadd(x, 56) = 0),
+    z3_is_implied(x = -56),
+    z3_is_implied(bvslt(x, 0)),
+    z3_push(x <> 256, l_type_error),
+    z3_push(x = -129, l_type_error),
+    z3_eval(bvadd(x, 57), R1), assertion(R1 == 1),
+    z3_eval([bvand(x, 15), 3 + 4], true, R2), assertion(R2 == [8, 7]).
+
+test(bv_numerals_variables, [true(X-Y == 7-8)]) :-
+    z3_push(bvadd(X:bv(8), 1) = Y and X = 7),
+    z3_label([X, Y]).
+
+test(bv_numerals_optimize) :-
+    z3_push(bvugt(x:bv(8), 10)),
+    z3_optimize([minimize(bvadd(x, 1)), soft(x = 255)], M),
+    assertion(M.objectives == [minimize(bvadd(x, 1)) = 0, soft(x = 255) = true]).
 
 test(bv_widths) :-
     z3_push(x:bv(8) = int2bv(8, 200) and y:bv(8) = int2bv(8, 100)),

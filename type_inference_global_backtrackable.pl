@@ -4,6 +4,7 @@
               initialize_map/0,
               initialize_map/1,
               assert_type/2,
+              assert_type/3,           % the same, also giving the term with its bit-vector numerals
               assert_formula_list_types/1,
               set_map/1,
               get_map/1,               % -Assoc : gets map as an assoc
@@ -66,6 +67,13 @@ assert_formula_list_types(L) :-
 assert_type(Term, Type) :- get_map(E),
                            type_inference:typecheck(Term, Type, E, Enew),
                            set_map(Enew).
+
+%! assert_type(+Term, +Type, -TermOut) is semidet.
+%  As assert_type/2, for the first solution. TermOut is Term with its bit-vector numerals written with
+%  int2bv/2 (see typecheck_term/5).
+assert_type(Term, Type, TermOut) :- get_map(E),
+                                    type_inference:typecheck_term(Term, Type, E, TermOut, Enew),
+                                    set_map(Enew).
 
 
 %%%%%%%%%%%% unit tests %%%%%%%%%%%

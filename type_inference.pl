@@ -3,6 +3,7 @@
 :- module(type_inference, [
               typecheck/3,
               typecheck/4,
+              typecheck_term/5,  % the same, also giving the term with its bit-vector numerals
               typecheck_formula_list/3, % convenience
               typecheck_to_list/3, % convenience
               mappable_symbol/1, % true if arg is not a pre-declared atom or function symbol
@@ -324,7 +325,8 @@ algebraic_value(T) :- compound(T), T = algebraic(_Approx, Root), compound(Root),
 typecheck(F, _, _, _) :- var(F), !, instantiation_error(F).
 typecheck(Term:Type, T, Envin, Envout) :- !, canonical_sort(Type, T),
                                           typecheck(Term, T, Envin, Envout).
-typecheck(X, int, E, E) :- integer(X), !.
+typecheck(X, Type, E, E) :- integer(X), !, literal_type(X, Type).
+typecheck('$literal'(_, Type0), Type, E, E) :- !, Type = Type0.   % see typecheck_term/5
 %% Type is unified after the cut: with typecheck(true, bool, ...) in the head, true expected as an int
 %% fell through to the clause for symbols, and became an int constant named true.
 typecheck(true, Type, E, E) :- !, Type = bool.
@@ -490,7 +492,97 @@ typecheck(T, Type, Envin, Envout) :-
     check_length(ArgTypes, Arity),
     Type = Result,
     check_signature(Subterms, ArgTypes, Envin, Envout).
-                             
+
+% An integer literal is an int, or a bit vector where one is already expected; typecheck_term/5 also finds
+% this out from what comes later.
+literal_type(X, Type) :-
+    (   nonvar(Type), Type = bv(W)
+    ->  ( integer(W) -> fits_width(X, W) ; true )
+    ;   Type = int
+    ).
+
+% X is an unsigned or a two's complement signed number of W bits.
+fits_width(X, W) :- X < 1 << W, X >= -(1 << (W - 1)).
+
+%! typecheck_term(+Term, ?Type, +MapIn, -TermOut, -MapOut) is semidet.
+%  The first solution of typecheck/4 for Term. TermOut is Term, with each integer that is used as a bit
+%  vector, such as the 1 in bvadd(x:bv(8), 1), written int2bv(Width, N), as Z3 needs. Fails if Term is
+%  ill-typed, or such an integer has an unknown width or does not fit it: for 8 bits, N must be from -128
+%  to 255.
+%  An integer that could be either is an int.
+typecheck_term(Term, Type, MapIn, TermOut, MapOut) :-
+    mark_literals(Term, Marked, Types, []),
+    once(typecheck(Marked, Type, MapIn, MapOut)),
+    maplist([T]>>(var(T) -> T = int ; true), Types),
+    (   member(T, Types), T \== int
+    ->  literal_values(Marked, TermOut)
+    ;   TermOut = Term
+    ).
+
+% The type of a literal in typecheck_term/5 is a variable with the attribute type_inference, which can only
+% be an int or a bit vector; so the literal in 0 = x and x = y:bv(8) does not make x an int.
+attr_unify_hook(_, Type) :-
+    (   attvar(Type) -> true
+    ;   var(Type)    -> true
+    ;   Type = int   -> true
+    ;   Type = bv(_)
+    ).
+
+% mark_literals(+Term, -Marked, -Types, ?Rest): Marked is Term with each integer N that is a value, and
+% not a parameter such as a number of bits, as '$literal'(N, Type). The difference list has the Types, for
+% typecheck/4 to bind.
+mark_literals(X, '$literal'(X, Type), [Type|Ts], Ts) :- integer(X), !, put_attr(Type, type_inference, literal).
+mark_literals(X, X, Ts, Ts) :- \+ compound(X), !.
+mark_literals(X, X, Ts, Ts) :- constant_term(X), !.
+mark_literals(X:Sort, Y:Sort, Ts0, Ts) :- !, mark_literals(X, Y, Ts0, Ts).
+mark_literals(X, Y, Ts0, Ts) :-
+    compound_name_arguments(X, F, Args),
+    (   parameters(X, F, Parameters)
+    ->  mark_arguments(Args, 1, Parameters, Args1, Ts0, Ts)
+    ;   foldl(mark_literals, Args, Args1, Ts0, Ts)
+    ),
+    compound_name_arguments(Y, F, Args1).
+
+mark_arguments([], _, _, [], Ts, Ts).
+mark_arguments([A|As], I, Parameters, [B|Bs], Ts0, Ts) :-
+    (   memberchk(I, Parameters)
+    ->  B = A, Ts1 = Ts0
+    ;   mark_literals(A, B, Ts0, Ts1)
+    ),
+    I1 is I + 1,
+    mark_arguments(As, I1, Parameters, Bs, Ts1, Ts).
+
+% Constants whose arguments are not terms.
+constant_term(X) :- algebraic_value(X).
+constant_term(fp_value(_, _)).
+constant_term(bv_numeral(_)).
+constant_term(mk_numeral(_, _)).
+constant_term(mk_unsigned_int64(_, _)).
+
+% parameters(+Term, +Functor, -Positions): the arguments of Term that are not terms, but numbers of bits,
+% sorts, or bound variables.
+parameters(Q, _, [1]) :- quantifier(Q, _, _).
+parameters(int2bv(_, _), _, [1]).
+parameters(zero_extend(_, _), _, [1]).
+parameters(sign_extend(_, _), _, [1]).
+parameters(rotate_left(_, _), _, [1]).
+parameters(rotate_right(_, _), _, [1]).
+parameters(extract(_, _, _), _, [1, 2]).
+parameters(const_array(_, _), _, [1]).
+parameters(fp_from_ieee_bv(_, _), _, [2]).
+parameters(T, F, [3]) :- memberchk(F, [to_fp, to_fp_unsigned, fp_to_sbv, fp_to_ubv]), compound_name_arity(T, F, 3).
+
+literal_values('$literal'(N, Type), Value) :- !,
+    (   Type = bv(W)
+    ->  integer(W), fits_width(N, W),
+        Value = int2bv(W, N)
+    ;   Value = N
+    ).
+literal_values(X, X) :- \+ compound(X), !.
+literal_values(X, Y) :-
+    compound_name_arguments(X, F, Args),
+    maplist(literal_values, Args, Args1),
+    compound_name_arguments(Y, F, Args1).
 
 concat_args([], [], E, E).
 concat_args([X|Xs], [W|Ws], Ein, Eout) :-
@@ -705,6 +797,42 @@ test(between_typings, [forall(member(Term, [ between(a:int, b:real, c:real),
 test(between_not_numeric, [fail]) :-
     typecheck(between(a:foo, 1, 2), bool, _).
 
+numerals(bvadd(x:bv(8), 1), bvadd(x:bv(8), int2bv(8, 1))).
+numerals(ite(p, -1, 255) = x:bv(8), ite(p, int2bv(8, -1), int2bv(8, 255)) = x:bv(8)).
+numerals(and(<>(x, 0), bvand(x:bv(8), 1) = 0), and(<>(x, int2bv(8, 0)), bvand(x:bv(8), int2bv(8, 1)) = int2bv(8, 0))).
+numerals(distinct(1, x:bv(8), 2), distinct(int2bv(8, 1), x:bv(8), int2bv(8, 2))).
+numerals(and(f(3) = y, f(x:bv(8)) = z), and(f(int2bv(8, 3)) = y, f(x:bv(8)) = z)).
+numerals(and(x = 5, x = 1.5), and(x = 5, x = 1.5)).
+numerals(bvadd(1, 2) = x:bv(8), bvadd(int2bv(8, 1), int2bv(8, 2)) = x:bv(8)).
+numerals(and(bvugt(y, 5), y = x:bv(16)), and(bvugt(y, int2bv(16, 5)), y = x:bv(16))).    % width known later
+numerals(and(f(x:bv(8)) = 3, f(7) = 4), and(f(x:bv(8)) = 3, f(int2bv(8, 7)) = 4)).
+numerals(forall([k:bv(4)], bvuge(k, 0)), forall([k:bv(4)], bvuge(k, int2bv(4, 0)))).
+numerals(select(a:array(bv(8), int), 5) = 5, select(a:array(bv(8), int), int2bv(8, 5)) = 5).
+% Parameters and integers stay as they are:
+numerals(zero_extend(8, extract(3, 0, x:bv(8))) = 1, zero_extend(8, extract(3, 0, x:bv(8))) = int2bv(12, 1)).
+numerals(rotate_left(3, int2bv(8, 1)) = 8, rotate_left(3, int2bv(8, 1)) = int2bv(8, 8)).
+numerals(bv2int(x:bv(8), false) + 1 = 5, bv2int(x:bv(8), false) + 1 = 5).
+numerals(const_array(bv(8), 1) = a:array(bv(8), bv(4)), const_array(bv(8), int2bv(4, 1)) = a:array(bv(8), bv(4))).
+numerals(fp_to_ubv(rne, to_fp(rne, 1, fp(8, 24)), 8) = 1, fp_to_ubv(rne, to_fp(rne, 1, fp(8, 24)), 8) = int2bv(8, 1)).
+
+test(bit_vector_numerals, [forall(numerals(T, Expected))]) :-
+    empty_assoc(Empty),
+    typecheck_term(T, _, Empty, Result, _),
+    assertion(Result == Expected).
+
+% With nothing else to go by, a literal is an int, and so is what it is equal to.
+test(literals_default_to_int) :-
+    empty_assoc(Empty),
+    typecheck_term(and(x = 5, y = x), bool, Empty, _, Map),
+    assoc_to_list(Map, L),
+    assertion(L == [x/0-int, y/0-int]).
+
+test(bit_vector_numerals_bad, [forall(member(T, [ bv2int(5, false) = 5,                   % width unknown
+                                                 and(bvugt(y, 300), y = x:bv(8)), and(x = 5, x), and(x = 5, x = "s") ])),      % does not fit
+                               fail]) :-
+    empty_assoc(Empty),
+    typecheck_term(T, bool, Empty, _, _).
+
 % int2bv used to accept only an integer literal.
 test(int2bv_expression, [nondet]) :-
     typecheck(int2bv(8, (b:int) + 1), T, M),
@@ -752,6 +880,7 @@ typing("a string", string, []).
 typing(bvadd(x:bv(8), y), bv(8), [y/0-bv(8)]).
 typing(bvsub_no_underflow(x:bv(8), y, s), bool, [y/0-bv(8), s/0-bool]).
 typing(bv2int(x:bv(8), true), int, [x/0-bv(8)]).
+typing(bvadd(x:bv(8), 1), bv(8), [x/0-bv(8)]).
 typing(zero_extend(8, x:bv(8)), bv(16), [x/0-bv(8)]).
 typing(sign_extend(0, x:bv(8)), bv(8), [x/0-bv(8)]).
 typing(y:bv(16) = zero_extend(4, x), bool, [x/0-bv(12), y/0-bv(16)]).    % the width of x is computed
@@ -815,6 +944,9 @@ ill_typed(extract(0, 1, x:bv(8))).
 ill_typed(extract(1, x:bv(8))).
 ill_typed(concat(x:bv(8))).
 ill_typed(concat(x:bv(8), y)).
+ill_typed(bvadd(x:bv(8), 256)).             % does not fit
+ill_typed(x:bv(8) = -129).
+ill_typed(bvadd(x:bv(8), 1.0)).
 ill_typed(bv_numeral([1, x])).              % a bit that is not a bit
 ill_typed(bv_numeral([])).                  % no bits
 ill_typed(not(_)).                          % unbound subterms are errors, see below

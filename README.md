@@ -588,7 +588,7 @@ constants or functions (with the arities shown, where they matter).
   - `algebraic/2`, an algebraic number, `algebraic(Approx, root(Coefficients, Index))` (every `algebraic/2` term is read as one);
   - `bv_numeral/1`, a bit vector from a list of bits;
   - `mk_numeral/2` and `mk_unsigned_int64/2`, a numeral of a given sort;
-  - `int2bv/2` and `bv2int/2`, conversions between integers and bit vectors;
+  - `int2bv/2` and `bv2int/2`, conversions between integers and bit vectors (integer constants need none; see below);
   - `mk_rational/2`, a rational from a numerator and a denominator;
   - `fp_value/2`, a floating-point constant;
   - `isoneof/N` and `alldifferent/N`, macros (see above).
@@ -635,6 +635,12 @@ constants or functions (with the arities shown, where they matter).
   - overflow checks: `bvadd_no_overflow/3`, `bvadd_no_underflow/2`, `bvsub_no_overflow/2`,
     `bvsub_no_underflow/3`, `bvmul_no_overflow/3`, `bvmul_no_underflow/2`, `bvneg_no_overflow/1`,
     `bvsdiv_no_overflow/2` (in the three-argument forms, the last argument says whether the check is signed).
+
+  An integer is a bit vector where one is expected: `bvadd(x, 1)` and `x = 255` mean
+  `bvadd(x, int2bv(8, 1))` and `x = int2bv(8, 255)` for `x:bv(8)`. It has to fit the width, as an unsigned
+  or a signed number (-128 to 255 for 8 bits); otherwise the formula is a type error. The width must
+  follow from the formula, or from earlier ones (an integer that could be either is an integer); `int2bv(Width, N)` gives it explicitly. This
+  is done by type inference, so the low-level `z3_assert/2` still needs `int2bv/2`.
 
   Formulas that mix integers and bit vectors, with `bv2int` or with `int2bv` of an expression, can be very
   slow for Z3. Stay within bit vectors where possible, using wider ones for values that could overflow:

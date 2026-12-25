@@ -8,7 +8,7 @@ functions, bit vectors, arithmetic (nonlinear too, with exact irrational values 
 logic and equality, pseudo-Boolean `atleast`/`atmost`, strings, arrays, quantifiers and IEEE floating
 point; unsat cores, explanations and relaxations, optimization, timeouts and interrupts; SMT-LIB2 import
 and export; algebraic datatypes; and Prolog variables in formulas, with `z3_label/1`. Still open:
-items 11 and 12, the leftovers listed under the items that are done, and items 13 to 17, 19, 24 and 28.
+items 11 and 12, the leftovers listed under the items that are done, and items 13 to 17, 24 and 28.
 
 ## Gaps in what is already there
 
@@ -202,14 +202,13 @@ and `rotate_right(N, X)` work in formulas and in what is read back. Leftover: th
 the formula is typed, from left to right, so a width that is only given later is a type error, as in
 `zero_extend(8, x) = y and x:bv(8) = z`.
 
-### 19. Plain numbers in bit-vector formulas (small, design)
+### 19. Plain numbers in bit-vector formulas (done)
 
-A bit-vector numeral has to be written `int2bv(Width, N)`: `bvxor(x:bv(32), 0)` is a type error, so
-formulas with many constants are hard to read. `examples/bit_tricks.pl` has a helper, `bits/3`, that
-rewrites the plain numbers of a formula into `int2bv/2`. Type inference could do the same, giving an
-integer literal the bit-vector sort that its context requires. The catch: the same literal could then mean
-an integer or a bit vector depending on where it is, which would also change how models and exported
-formulas are read back.
+Type inference gives an integer literal the bit-vector sort that its context requires, so `bvxor(x:bv(32), 0)`
+works, and `typecheck_term/5` writes it `int2bv(32, 0)` for Z3. A literal that does not fit the width is a
+type error. Formulas read back from Z3 have `int2bv/2`, as before. Leftover: a formula is typed when it
+is pushed, so in one push `x = 5` and in the next `x:bv(8) = y` is a type error, since `x` is an integer
+by then.
 
 ### 20. Mixing integers and bit vectors is slow (known Z3 behavior; documented)
 
@@ -283,4 +282,3 @@ inference and the other passes over a formula in Prolog would need the same.
 With 6 and 10 done, the small items, 14 to 16, can be done at any time, and parametric datatypes
 (a leftover of 6) when needed; 11 when
 independent queries on shared declarations are needed; and 13 when SWI-Prolog's `undo/1` is fixed.
-Of the newer items, 19 is the most useful.
