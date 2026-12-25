@@ -492,6 +492,19 @@ Regular expressions have the sort `regex`, and are made of these terms, named as
   `re_loop(R, Low, High)` from `Low` to `High` times, and `re_loop(R, Low)` at least `Low`.
 - `re_comp(R)` matches what `R` does not, and `re_diff(R1, R2)` what `R1` matches and `R2` does not.
 
+`z3_regex(Pattern, R)` makes such a term from a pattern in the usual notation:
+
+```prolog
+?- z3_regex("[a-z]+-[0-9]{3}", R).
+R = re_concat(re_plus(re_range("a", "z")), str_to_re("-"), re_loop(re_range("0", "9"), 3, 3)).
+```
+
+It takes `.`, `[...]`, `[^...]`, `(...)`, `(?:...)`, `|`, `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`, the classes `\\d`, `\\w`, `\\s`,
+`\\D`, `\\W` and `\\S` (ASCII only), and `\\` before a special character (each backslash is doubled in a Prolog
+string, as here). Anything else, such as a back reference or lookahead, is a `syntax_error` with its position.
+A pattern has to match the whole string: `^` at its start and `$` at its end are allowed, but change nothing. To
+look for `R` anywhere, use `re_concat(re_all, R, re_all)`.
+
 A range whose bounds are not single characters, or are the wrong way around, matches nothing. Together with
 other constraints on the same strings, a question can take long, or be undecided: set a timeout. That holds
 above all for constants of sort `regex`, which Z3 seldom solves for. SMT-LIB's `str.replace_re` and

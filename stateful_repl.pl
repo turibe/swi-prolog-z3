@@ -57,6 +57,8 @@ only if it is consistent with the formulas added before; otherwise it fails and 
 
 */
 
+:- reexport(z3_regex).           % z3_regex/2
+
 :- use_module(z3_swi_foreign, [
                   z3_assert/2,
                   z3_declarations/2,
@@ -105,6 +107,7 @@ z3_help :- format(
           "Z3 repl help:
            add(F)              Add formula F; fails, changing nothing, if F is inconsistent or ill-typed
            declare_enum(N, Vs) Declare the enumeration sort N, with the values Vs
+           z3_regex(P, R)      R is the pattern P, such as \"[0-9]+\", as a term for str_in_re/2
            implied(F)          Check if F is implied by the formulas added so far (also implies/1)
            consistent(F)       Check if F is consistent with the formulas added so far
            model(M)            Get a model of the formulas added so far
