@@ -1207,9 +1207,27 @@ static foreign_t z3_get_declarations_foreign_locked(handle h, term_t handle_term
 
 
 // Declare enumerations:
-// can only be called once for a given enum name, per context.
+// for an enum name already declared in the context, succeeds if the values are the same, in any order;
+// otherwise raises a permission error, as z3_declare_datatypes does.
 // The resulting Z3_sort can be used by mk_var(ctx, varname, sort) or mk_func_decl.
 // enums are accumulated in h->enum_declarations.
+
+// Whether the values of the enumeration sort s are the n names, in any order. (enum_sorts
+// has the other datatypes too; one with a constructor that takes arguments never matches.)
+static bool same_enum_values(Z3_context ctx, Z3_sort s, size_t n, const Z3_symbol *names) {
+  if (Z3_get_sort_kind(ctx, s) != Z3_DATATYPE_SORT || Z3_get_datatype_sort_num_constructors(ctx, s) != n) {
+    return false;
+  }
+  // The n constructors have different names, so if each is in names, names has no others.
+  for (unsigned i = 0; i < n; i++) {
+    Z3_func_decl constructor = Z3_get_datatype_sort_constructor(ctx, s, i);
+    if (Z3_get_domain_size(ctx, constructor) != 0) return false;
+    size_t j = 0;
+    while (j < n && names[j] != Z3_get_decl_name(ctx, constructor)) j++;  // Z3 symbols are unique
+    if (j == n) return false;
+  }
+  return true;
+}
 
 // +atom, +list
 static foreign_t z3_declare_enum_foreign_locked(handle h, term_t handle_term, term_t sort_name_term, term_t enum_names_list);
@@ -1255,14 +1273,6 @@ static foreign_t z3_declare_enum_foreign_locked(handle h, term_t handle_term, te
   }
 
   Z3_ast key = mk_ast_key(ctx, sort_name_string, 0);
-  // Check if already defined, prevent Z3 errors:
-  if (Z3_ast_map_contains(ctx, h->enum_sorts, key)) {
-    INFO("enumeration sort %s already defined, can't re-define\n", sort_name_string);
-    return FALSE;
-  }
-  else {
-    DEBUG("did not find sort %s in enum_sorts map\n", sort_name_string);
-  }
   DEBUG("Names has length %lu\n", n);
   Z3_symbol *enum_names = malloc(sizeof(Z3_symbol) * n);
 
@@ -1280,6 +1290,13 @@ static foreign_t z3_declare_enum_foreign_locked(handle h, term_t handle_term, te
       assert(i < n);
       enum_names[i] = a;
       i++;
+  }
+
+  // Check if already defined, prevent Z3 errors:
+  if (Z3_ast_map_contains(ctx, h->enum_sorts, key)) {
+    bool same = same_enum_values(ctx, (Z3_sort) Z3_ast_map_find(ctx, h->enum_sorts, key), n, enum_names);
+    free(enum_names);
+    return same ? TRUE : PL_permission_error("declare", "datatype", sort_name_term);
   }
 
   Z3_func_decl *enum_consts  = malloc(sizeof(Z3_func_decl) * n);
