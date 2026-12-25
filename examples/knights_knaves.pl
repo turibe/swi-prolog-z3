@@ -7,8 +7,8 @@
 %%
 %% Each person is a Boolean constant, true for a knight. When A says S, then A is a knight exactly
 %% when S is true: the formula a <=> S. A puzzle pushes one such formula for each statement, and a
-%% person's kind is settled when Z3 can prove it: z3_is_implied(a) for a knight, z3_is_implied(not(a))
-%% for a knave. When neither is implied, both are possible.
+%% person's kind is settled when Z3 can prove it: a knight if not(a) is inconsistent with the formulas,
+%% a knave if a is. When both are consistent, both kinds are possible.
 %%
 %% Statements are written with knight(P) and knave(P), and, or, not, implies and <=>, and
 %% knights(N, People), "exactly N of People are knights". For example:
@@ -78,26 +78,62 @@ claim_formula(Claim, F) :-
     claim_formula(B, FB),
     F =.. [Op, FA, FB].
 
+% Pushes Formula, and gives the status: l_true, l_false, or l_undef if Z3 cannot decide. An ill-typed
+% formula is an error, not a contradiction: it can come from a name already used with another sort.
+push_checked(Formula, Status) :-
+    (   z3_push(Formula, S), S \== l_type_error
+    ->  Status = S
+    ;   type_error(well_typed_formula, Formula)
+    ).
+
+% Fails only if Z3 finds a contradiction.
+push_consistent(Formula) :-
+    push_checked(Formula, Status),
+    Status \== l_false.
+
+% The status Formula would have; findall/3 undoes the push.
+formula_status(Formula, Status) :-
+    findall(S, push_checked(Formula, S), [Status]).
+
+% Without any one of the formulas in Core, the rest are consistent. z3_explain/2 can keep formulas that
+% are not needed when Z3 cannot decide, as after a timeout; then this fails.
+minimal(Core) :-
+    forall(select(_, Core, Rest),
+           ( All =.. [and, true | Rest], formula_status(All, l_true) )).
+
 %! solve(+People, +Statements, -Kinds) is det.
 %  Kinds lists Person-Kind for each of People, with Kind knight, knave, or either when the statements
-%  allow both. Kinds is impossible when no assignment of kinds fits the statements. The solver is
-%  left as it was: findall/3 undoes the pushes, so one puzzle does not constrain the next.
+%  allow both. Kinds is impossible when no assignment of kinds fits the statements. When Z3 cannot
+%  decide, as after a timeout, a Kind is unknown, or Kinds is, if there may be no assignment at all.
+%  Raises a type_error if a person's name cannot be a Boolean constant: a number, or a name already
+%  used with another sort. The solver is left as it was: findall/3 undoes the pushes, so one puzzle
+%  does not constrain the next.
 solve(People, Statements, Kinds) :-
     findall(K, push_and_solve(People, Statements, K), [Kinds]).
 
 push_and_solve(People, Statements, Kinds) :-
     maplist(statement_formula, Statements, Formulas),
-    (   maplist(z3_push, Formulas)
-    ->  maplist(kind, People, Kinds)
+    (   maplist(push_consistent, Formulas)
+    ->  z3_check(Status),
+        kinds(Status, People, Kinds)
     ;   Kinds = impossible
     ).
 
+kinds(l_true, People, Kinds) :- maplist(kind, People, Kinds).
+kinds(l_false, _, impossible).
+kinds(l_undef, _, unknown).
+
 kind(P, P-Kind) :-
-    (   z3_is_implied(P:bool)
+    formula_status(not(P:bool), IfKnave),
+    (   IfKnave == l_false
     ->  Kind = knight
-    ;   z3_is_implied(not(P:bool))
-    ->  Kind = knave
-    ;   Kind = either
+    ;   formula_status(P:bool, IfKnight),
+        (   IfKnight == l_false
+        ->  Kind = knave
+        ;   IfKnave == l_true, IfKnight == l_true
+        ->  Kind = either
+        ;   Kind = unknown
+        )
     ).
 
 % ------------------------------------------------------------------------------------------------
@@ -161,8 +197,11 @@ answer(Name, Kinds) :-
 answer(paradox, Conflicting) :-
     puzzle(paradox, _, Statements),
     maplist(statement_formula, Statements, Formulas),
-    z3_explain(Formulas, Core),
-    findall(S, ( member(F, Core), nth1(I, Formulas, G), G == F, nth1(I, Statements, S) ), Conflicting).
+    (   z3_explain(Formulas, Core), minimal(Core)
+    ->  findall(S, ( member(F, Core), nth1(I, Formulas, G), G == F, nth1(I, Statements, S) ),
+                Conflicting)
+    ;   Conflicting = unknown
+    ).
 
 % Someone asked a yes-or-no question Q answers yes exactly when they are a knight and Q is true, or a
 % knave and Q is false: when guard <=> Q. The question asked here is about that answer, so the guard
@@ -170,7 +209,12 @@ answer(paradox, Conflicting) :-
 % yes exactly when left is true, for either kind of guard.
 answer(road, Answer) :-
     Yes = (guard:bool <=> (guard <=> left:bool)),
-    (   z3_is_implied(Yes <=> left) -> Answer = yes ; Answer = no ).
+    formula_status(not(Yes <=> left), Status),
+    road_answer(Status, Answer).
+
+road_answer(l_false, yes).
+road_answer(l_true, no).
+road_answer(l_undef, unknown).
 
 % ------------------------------------------------------------------------------------------------
 
@@ -196,6 +240,74 @@ test(solve_repeatedly) :-
     solve([a], [says(a, knight(a))], Kinds2),
     assertion(Kinds1 == [a-knave, b-knight]),
     assertion(Kinds2 == [a-either]).
+
+% An ill-typed puzzle is an error, not an impossible one.
+test(number_as_name, [error(type_error(well_typed_formula, _))]) :-
+    z3_reset,
+    solve([1, 2], [says(1, knave(2))], _).
+
+test(name_in_use, [error(type_error(well_typed_formula, _))]) :-
+    z3_reset,
+    z3_push(a:int = 1),
+    solve([a], [says(a, knight(a))], _).
+
+% Everybody is a knave, but it takes Z3 a while to show it: each of Size people says how many of some
+% others are knights.
+gossip(Size, People, Statements) :-
+    findall(P, ( between(1, Size, I), atom_concat(p, I, P) ), People),
+    findall(says(P, knights(N, Others)),
+            ( nth1(I, People, P),
+              findall(Q, ( nth1(J, People, Q), (I*J*J + 3*I*I + 5*J) mod 17 < 8 ), Others),
+              length(Others, L), L > 0, N is (L + I mod 3) // 2 ),
+            Statements).
+
+% The pigeonhole problem, impossible and hard for Z3: person p_I_H is a knight when pigeon I is in hole
+% H, and there is one pigeon too many. As in the road puzzle, x says "I am a knight exactly when F"
+% means F, for either kind of x.
+pigeonhole(Holes, [x | People], [says(x, knight(x) <=> F)]) :-
+    Pigeons is Holes + 1,
+    findall(P, ( between(1, Pigeons, I), between(1, Holes, H), pigeon(I, H, P) ), People),
+    findall(Somewhere,
+            ( between(1, Pigeons, I),
+              findall(knight(P), ( between(1, Holes, H), pigeon(I, H, P) ), Ps),
+              foldl([A, B, A or B]>>true, Ps, not(knight(x) <=> knight(x)), Somewhere) ),
+            Placed),
+    findall(knave(P) or knave(Q),
+            ( between(1, Holes, H), between(1, Pigeons, I), between(1, Pigeons, J), I < J,
+              pigeon(I, H, P), pigeon(J, H, Q) ),
+            Apart),
+    append(Placed, Apart, Claims),
+    foldl([A, B, A and B]>>true, Claims, knight(x) <=> knight(x), F).
+
+pigeon(I, H, P) :- format(atom(P), "p_~w_~w", [I, H]).
+
+% With a timeout too short to decide, an answer may be unknown, but not wrong.
+test(timeout_kinds, [forall(member(Ms, [1, 2, 5])), cleanup(z3_set_timeout(0))]) :-
+    gossip(30, People, Statements),
+    z3_reset,
+    z3_set_timeout(Ms),
+    solve(People, Statements, Kinds),
+    assertion(( Kinds == unknown
+              ; forall(member(_-Kind, Kinds), memberchk(Kind, [knave, unknown])) )).
+
+test(timeout_impossible, [forall(member(Ms, [1, 5, 20])), cleanup(z3_set_timeout(0))]) :-
+    pigeonhole(8, People, Statements),
+    z3_reset,
+    z3_set_timeout(Ms),
+    solve(People, Statements, Kinds),
+    assertion(memberchk(Kinds, [impossible, unknown])).
+
+test(pigeonhole) :-
+    pigeonhole(4, People, Statements),
+    z3_reset,
+    solve(People, Statements, Kinds),
+    assertion(Kinds == impossible).
+
+test(gossip) :-
+    gossip(30, People, Statements),
+    z3_reset,
+    solve(People, Statements, Kinds),
+    assertion(forall(member(_-Kind, Kinds), Kind == knave)).
 
 % Asking the guard directly does not work: a knave's yes means no.
 test(direct_question_fails) :-

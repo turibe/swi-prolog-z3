@@ -86,13 +86,41 @@ digit_value(D, Value) :-
     ).
 
 % Enumeration sorts are not undone on backtracking, and can't be declared twice; z3_reset/0 forgets
-% them. So digit is declared only if it is not there yet.
+% them. So digit is declared only if it is not there yet. A digit with other values, which would allow
+% other grids, is an error.
 declare_digits :-
-    (   z3_enum_declarations(Enums), memberchk((d1/0):digit, Enums)
+    findall(V, ( index(D), digit_value(D, V) ), Values),
+    z3_enum_declarations(Enums),
+    findall(V, member((V/0):digit, Enums), Declared),
+    (   msort(Declared, Values)
     ->  true
-    ;   findall(V, ( index(D), digit_value(D, V) ), Values),
-        z3_declare_enum(digit, Values)
+    ;   Declared == [], z3_declare_enum(digit, Values)
+    ->  true
+    ;   permission_error(declare, sort, digit)
     ).
+
+% Pushes Formula, and gives the status: l_true, l_false, or l_undef if Z3 cannot decide. An ill-typed
+% formula is an error, not a contradiction: it can come from a name already used with another sort.
+push_checked(Formula, Status) :-
+    (   z3_push(Formula, S), S \== l_type_error
+    ->  Status = S
+    ;   type_error(well_typed_formula, Formula)
+    ).
+
+% Fails only if Z3 finds a contradiction.
+push_consistent(Formula) :-
+    push_checked(Formula, Status),
+    Status \== l_false.
+
+% The status Formula would have; findall/3 undoes the push.
+formula_status(Formula, Status) :-
+    findall(S, push_checked(Formula, S), [Status]).
+
+% Without any one of the formulas in Core, the rest are consistent. z3_explain/2 can keep formulas that
+% are not needed when Z3 cannot decide, as after a timeout; then this fails.
+minimal(Core) :-
+    forall(select(_, Core, Rest),
+           ( All =.. [and, true | Rest], formula_status(All, l_true) )).
 
 % Each row, column and box is a group of nine cells that must all differ.
 group(row(R), Cells) :- index(R), findall(Cell, ( index(C), cell(R, C, Cell) ), Cells).
@@ -109,33 +137,34 @@ distinct_cells(Cells, Distinct) :-
 
 distinct_cells(Cells) :-
     distinct_cells(Cells, Distinct),
-    z3_push(Distinct).
+    push_consistent(Distinct).
 
 push_rules :-
     declare_digits,
     push_groups.
 
 % The rules are pushed as one formula, a conjunction, so Z3 checks them once, not 27 times.
-% Succeeds too when Z3 cannot decide, like z3_push/1.
+% Succeeds too when Z3 cannot decide.
 push_groups :-
     push_groups(Status),
-    memberchk(Status, [l_true, l_undef]).
+    Status \== l_false.
 
 push_groups(Status) :-
     findall(Distinct, ( group(_, Cells), distinct_cells(Cells, Distinct) ), Rules),
     conjunction(Rules, All),
-    z3_push(All, Status).
+    push_checked(All, Status).
 
 %! push_puzzle(+Puzzle) is semidet.
 %  Pushes the rules and the clues of Puzzle. Fails if Z3 finds that it has no solution. Raises a
-%  domain_error if Puzzle is not nine rows of nine characters, each 1 to 9, . or 0.
+%  domain_error if Puzzle is not nine rows of nine characters, each 1 to 9, . or 0, and a type_error
+%  or permission_error if the name of a cell, or digit, is already in use for something else.
 %  The clues go first: Z3 checks the formulas at each push, and finding a grid for the rules alone,
 %  with no clues, takes it about a second, against a tenth of a second for the rules after the clues.
 push_puzzle(Puzzle) :-
     check_puzzle(Puzzle),
     declare_digits,
     clues(Puzzle, Clues),
-    maplist(z3_push, Clues),
+    maplist(push_consistent, Clues),
     push_groups.
 
 check_puzzle(Puzzle) :-
@@ -185,8 +214,9 @@ different_from(Rows, Different) :-
     Different =.. [or | Differences].
 
 %! solve(+Puzzle, -Rows) is semidet.
-%  Rows is a solution of Puzzle, or unknown if Z3 cannot decide. Fails if it has none. The solver is left as it was: findall/3
-%  undoes the pushes, so the clues of one puzzle do not constrain the next.
+%  Rows is a solution of Puzzle, or unknown if Z3 cannot decide. Fails if it has none. Raises the
+%  errors of push_puzzle/1. The solver is left as it was: findall/3 undoes the pushes, so the clues
+%  of one puzzle do not constrain the next.
 solve(Puzzle, Rows) :-
     findall(R, push_solution(Puzzle, R), [Rows]).
 
@@ -196,7 +226,7 @@ push_solution(Puzzle, Rows) :-
     solution_rows(Rows).
 
 % The grid for the formulas pushed. Fails if there is none, and Rows is unknown if Z3 cannot say.
-% (z3_push/1 also succeeds when Z3 cannot decide, so that is checked here.)
+% (push_consistent/1 also succeeds when Z3 cannot decide, so that is checked here.)
 solution_rows(Rows) :-
     (   model_rows(Found)
     ->  Rows = Found
@@ -347,7 +377,7 @@ answer(impossible, Conflicting) :-
     puzzle(impossible, Puzzle),
     push_rules,
     clues(Puzzle, Clues),
-    (   z3_explain(Clues, Core)
+    (   z3_explain(Clues, Core), minimal(Core)
     ->  maplist(clue_cell, Core, Conflicting)
     ;   Conflicting = unknown
     ).
@@ -408,8 +438,19 @@ test(few_clues) :-
 
 test(impossible) :-
     example(impossible, Conflicting),
+    minimal_conflict(Conflicting).
+
+% With a timeout like this one, z3_explain/2 can find a set of clues that is not minimal, which is no answer.
+test(impossible_timeout, [cleanup(z3_set_timeout(0))]) :-
+    z3_reset,
+    z3_set_timeout(40),
+    example(impossible, Conflicting),
+    z3_set_timeout(0),
+    (   Conflicting == unknown -> true ; minimal_conflict(Conflicting) ).
+
+% The clues are really inconsistent with the rules, and minimal: dropping any clue fixes it.
+minimal_conflict(Conflicting) :-
     assertion(memberchk(cell(1, 7) = 8, Conflicting)),
-    % The answer is really inconsistent with the rules, and minimal: dropping any clue fixes it.
     maplist(clue_cell, Clues, Conflicting),
     assertion(\+ consistent(Clues)),
     forall(select(_, Clues, Rest), assertion(consistent(Rest))).
@@ -445,6 +486,19 @@ test(wrong_number_of_rows, [error(domain_error(sudoku_puzzle, _))]) :-
     puzzle(classic, [_ | Rows]),
     solve(Rows, _).
 
+% Names already in use are an error, not a puzzle without solutions, or with wrong ones.
+test(cell_in_use, [error(type_error(well_typed_formula, _))]) :-
+    z3_reset,
+    z3_push(c11:int = 1),
+    puzzle(classic, Puzzle),
+    solve(Puzzle, _).
+
+test(digit_in_use, [error(permission_error(declare, sort, digit)), cleanup(z3_reset)]) :-
+    z3_reset,
+    z3_declare_enum(digit, [d0, d1, d2, d3, d4, d5, d6, d7, d8, d9]),
+    puzzle(classic, Puzzle),
+    solve(Puzzle, _).
+
 % With a timeout too short to decide, an answer may be unknown, but not wrong.
 test(timeout, [cleanup(z3_set_timeout(0))]) :-
     z3_reset,
@@ -459,7 +513,7 @@ acceptable(classic, grid(Rows)) :- puzzle(classic, P), valid(Rows, P).
 acceptable(hardest, grid(Rows)) :- puzzle(hardest, P), valid(Rows, P).
 acceptable(diagonals, grid(Rows)) :- valid(Rows, []).
 acceptable(unique, yes).
-acceptable(few_clues, Count) :- memberchk(Count, [2, at_least(1)]).
+acceptable(few_clues, Count) :- memberchk(Count, [2, at_least(1), at_least(2)]).
 acceptable(impossible, Conflicting) :- memberchk(cell(1, 7) = 8, Conflicting).
 
 test(diagonals) :-
