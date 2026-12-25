@@ -11,6 +11,7 @@
               z3_unsat_core/2,         % +Formulas, -Core  A subset of Formulas inconsistent with the solver
               z3_minimal_core/2,       % +Formulas, -Core  The same, minimal (using QuickXplain)
               z3_explain/2,            % +Formulas, -Core  A minimal subset of Formulas that is inconsistent
+              z3_explain/3,            % +Formulas, -Core, ?Minimal  The same; Minimal is yes, or unknown
               z3_relax/2,              % +Formulas, -Kept  A maximal subset of Formulas that is consistent
               z3_optimize/2,           % +Objectives, -Model  An optimal model of the formulas pushed so far
               z3_declarations/1,       % -Declarations  Declarations so far, or those of the previous query (reset on a new push)
@@ -422,7 +423,8 @@ z3_unsat_core(Formulas, Core) :-
 %! z3_minimal_core(+Formulas, -Core) is semidet.
 %  Like z3_unsat_core/2, but Core is minimal: removing any formula from it makes it consistent with
 %  the formulas pushed so far. The unsat core is a fast first cut, which z3_explain/2 then minimizes.
-%  With quantifiers, z3_explain/2's consistency checks of subsets may each take until the timeout.
+%  With quantifiers, z3_explain/2's consistency checks of subsets may each take until the timeout, and
+%  Core may then not be minimal: see z3_explain/3.
 z3_minimal_core(Formulas, Core) :-
     z3_unsat_core(Formulas, Core0),
     (   Core0 == []
@@ -439,8 +441,22 @@ z3_minimal_core(Formulas, Core) :-
 %  qexplain(z3_push, ...) would take that type error for a conflict. If the formulas pushed so far are
 %  inconsistent by themselves, Core is []. Raises a type_error if Formulas are not well typed together.
 %  The solver is left as it was.
+%
+%  If Z3 cannot decide whether some subset is consistent, as after a timeout or with quantifiers, the
+%  subset is taken to be consistent. Core is still inconsistent, but it may then have formulas that are
+%  not needed. z3_explain/3 tells whether that can be so.
 z3_explain(Formulas, Core) :-
-    typed_quickxplain(explain, Formulas, Core).
+    typed_quickxplain(explain, Formulas, Core, _).
+
+%! z3_explain(+Formulas, -Core, ?Minimal) is semidet.
+%  Like z3_explain/2, but Minimal is `yes` if Core is known to be minimal, and `unknown` if not, because
+%  Z3 could not decide some check. In that case, this first checks Core again, without each formula in
+%  turn. If Minimal is given, fails unless it is that one: z3_explain(Formulas, Core, yes) gives only
+%  cores known to be minimal.
+z3_explain(Formulas, Core, Minimal) :-
+    must_be((var; oneof([yes, unknown])), Minimal),
+    typed_quickxplain(explain_minimal, Formulas, Core, Known),
+    Minimal = Known.
 
 %! z3_relax(+Formulas, -Kept) is det.
 %  Kept is a maximal subset of Formulas, in their order, that is consistent with the formulas pushed so
@@ -449,35 +465,55 @@ z3_explain(Formulas, Core) :-
 %  Like z3_explain/2, it types all of Formulas together first, and raises a type_error if they are not
 %  well typed together. Kept is [] if the formulas pushed so far are inconsistent by themselves. The
 %  solver is left as it was.
+%
+%  If Z3 cannot decide whether some subset is consistent, the subset is taken to be consistent, so Kept is
+%  then only not known to be inconsistent.
 z3_relax(Formulas, Kept) :-
-    typed_quickxplain(relax, Formulas, Kept).
+    typed_quickxplain(relax, Formulas, Kept, _).
 
-% Runs QuickXplain (Mode explain or relax) on Formulas, typed together first. QuickXplain runs on
+% Runs QuickXplain on Formulas, typed together first. Mode is explain, relax, or explain_minimal, which
+% also gives Minimal: yes, or unknown if undecided checks may have left formulas that are not needed. QuickXplain runs on
 % numbered formulas inside findall_undone/3, which undoes the pushes; only the numbers come out, so
 % Formulas, which may contain Prolog variables, are not copied.
-typed_quickxplain(Mode, Formulas, Result) :-
+typed_quickxplain(Mode, Formulas, Result, Minimal) :-
     must_be(list, Formulas),
     length(Formulas, N),
     numlist(0, N, [0|Is]),                           % numlist(1, 0, _) fails, so start from 0
     pairs_keys_values(Numbered, Is, Formulas),
-    findall_undone(Numbers, quickxplain_numbers(Mode, Formulas, Numbered, Numbers), Found),
-    Found = [Numbers],
+    findall_undone(Numbers-Known, quickxplain_numbers(Mode, Formulas, Numbered, Numbers, Known), Found),
+    Found = [Numbers-Minimal],
     % Not findall/3, which would copy: the result must be the caller's own terms, in their order.
     include([I-_]>>memberchk(I, Numbers), Numbered, Chosen),
     pairs_values(Chosen, Result).
 
-quickxplain_numbers(Mode, Formulas, Numbered, Numbers) :-
+quickxplain_numbers(Mode, Formulas, Numbered, Numbers, Minimal) :-
     Conjunction =.. [and, true | Formulas],
     (   push_formula(Conjunction, types_only, l_true)    % types and declares all the symbols together
     ->  true
     ;   type_error(well_typed_formulas, Formulas)
     ),
-    (   \+ \+ z3_push(true, l_false)
+    Seen = undecided(no),                                % becomes undecided(yes) if a check is undecided
+    (   \+ push_consistent(Seen, 0-true)
     ->  Chosen = []                                      % the pushed formulas are inconsistent by themselves
     ;   conjunction_status(Conjunction, Formulas, Status),
-        quickxplain_mode(Mode, Status, Numbered, Chosen)
+        quickxplain_mode(Mode, Status, Seen, Numbered, Chosen)
+    ),
+    (   Mode == explain_minimal
+    ->  known_minimal(Seen, Chosen, Minimal)
+    ;   true
     ),
     pairs_keys(Chosen, Numbers).
+
+% If every check was decided, QuickXplain's result is minimal. If not, it may still be: it is if the rest
+% is consistent without each formula.
+known_minimal(undecided(no), _, yes) :- !.
+known_minimal(_, Chosen, Minimal) :-
+    pairs_values(Chosen, Core),
+    (   forall(select(_, Core, Rest),
+               ( Conjunction =.. [and, true | Rest], undone_push_status(Conjunction, l_true) ))
+    ->  Minimal = yes
+    ;   Minimal = unknown
+    ).
 
 % Status is the status of pushing Conjunction. Pushing it also makes Z3 check what type inference
 % cannot, such as sorts it only infers itself; a formula Z3 cannot build is a type error, which
@@ -488,21 +524,24 @@ conjunction_status(Conjunction, Formulas, Status) :-
     ;   type_error(well_typed_formulas, Formulas)
     ).
 
-quickxplain_mode(explain, l_false, Numbered, Core) :-   % fails unless Formulas are inconsistent
-    qexplain(push_consistent, Numbered, Core).
-quickxplain_mode(relax, Status, Numbered, Kept) :-
+quickxplain_mode(Mode, l_false, Seen, Numbered, Core) :-   % fails unless Formulas are inconsistent
+    memberchk(Mode, [explain, explain_minimal]),
+    qexplain(push_consistent(Seen), Numbered, Core).
+quickxplain_mode(relax, Status, Seen, Numbered, Kept) :-
     (   Status == l_true
     ->  Kept = Numbered                                % consistent: keep them all
     ;   reverse(Numbered, Reversed),                   % qrelax keeps later formulas over earlier ones
-        qrelax(push_consistent, Reversed, Kept)
+        qrelax(push_consistent(Seen), Reversed, Kept)
     ).
 
 % The push QuickXplain uses: fails only if the solver becomes inconsistent. Every formula was
 % checked as part of the conjunction, so a type error should not happen, but would raise an error
-% rather than look like a conflict.
-push_consistent(_-F) :-
+% rather than look like a conflict. An undecided check counts as consistent, and is noted in Seen, with
+% nb_setarg/3, as QuickXplain backtracks over its checks.
+push_consistent(Seen, _-F) :-
     (   z3_push(F, Status), Status \== l_type_error
-    ->  Status \== l_false
+    ->  (   Status == l_undef -> nb_setarg(1, Seen, yes) ; true ),
+        Status \== l_false
     ;   type_error(well_typed_formula, F)
     ).
 
@@ -1430,6 +1469,32 @@ test(explain) :-
     z3_reset,
     z3_explain([x:int > 5, y:int = 1, x < 3], Core),
     assertion(Core == [x:int > 5, x < 3]).
+
+% The timeout is for the forall, which Z3 can work on without end.
+test(explain_minimal, [cleanup(z3_set_timeout(0)),
+                       forall(member(Fs-Core-Minimal,
+                                     [ [x:int > 5, y:int = 1, x < 3]-[x:int > 5, x < 3]-yes,
+                                       % Z3 cannot decide whether the forall is consistent by itself.
+                                       [forall([k:int], g(k) > k), x:int > 5, x < 3]-[x:int > 5, x < 3]-yes,
+                                       [forall([k:int], g(k) > k), g(0) < 0]-_-unknown ])),
+                       true(C-M =@= Core-Minimal)]) :-
+    z3_reset,
+    z3_set_timeout(50),
+    z3_explain(Fs, C, M),
+    ( var(Core) -> Core = C ; true ).
+
+test(explain_minimal_given, [cleanup(z3_set_timeout(0))]) :-
+    z3_reset,
+    z3_set_timeout(50),
+    z3_explain([x:int > 5, x < 3], _, yes),
+    \+ z3_explain([forall([k:int], g(k) > k), g(0) < 0], _, yes),
+    z3_explain([forall([k:int], g(k) > k), g(0) < 0], _, unknown).
+
+test(explain_minimal_pushed_inconsistent, true(Core-Minimal == []-yes)) :-
+    z3_reset,
+    z3_push(x:int > 5),
+    z3_push(x < 3, _),
+    z3_explain([y:int = 1], Core, Minimal).
 
 test(explain_consistent, [fail]) :-
     z3_reset,

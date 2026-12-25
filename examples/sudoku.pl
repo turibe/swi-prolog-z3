@@ -107,12 +107,6 @@ push_consistent(Formula) :-
     ;   type_error(well_typed_formula, Formula)
     ).
 
-% Without any one of the formulas in Core, the rest are consistent. z3_explain/2 can keep formulas that
-% are not needed when Z3 cannot decide, as after a timeout; then this fails.
-minimal(Core) :-
-    forall(select(_, Core, Rest),
-           ( All =.. [and, true | Rest], z3_formula_status(All, l_true) )).
-
 % Each row, column and box is a group of nine cells that must all differ.
 group(row(R), Cells) :- index(R), findall(Cell, ( index(C), cell(R, C, Cell) ), Cells).
 group(column(C), Cells) :- index(C), findall(Cell, ( index(R), cell(R, C, Cell) ), Cells).
@@ -357,7 +351,7 @@ answer(diagonals, Answer) :-
 conflicting_clues(Conflicting) :-
     puzzle(impossible, Puzzle),
     clues(Puzzle, Clues),
-    (   z3_explain(Clues, Core), minimal(Core)
+    (   z3_explain(Clues, Core, yes)        % yes: known to be minimal
     ->  maplist(clue_cell, Core, Conflicting)
     ;   Conflicting = unknown
     ).
@@ -428,7 +422,8 @@ minimal_conflict(Conflicting) :-
     push_rules,
     All =.. [and, true | Clues],
     assertion(z3_formula_status(All, l_false)),
-    assertion(minimal(Clues)).
+    forall(select(_, Clues, Rest),
+           ( Others =.. [and, true | Rest], assertion(z3_formula_status(Others, l_true)) )).
 
 % One puzzle, or example, leaves nothing behind for the next, in the same query.
 test(solve_repeatedly) :-

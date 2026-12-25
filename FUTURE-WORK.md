@@ -214,15 +214,14 @@ integer literal the bit-vector sort that its context requires. The catch: the sa
 an integer or a bit vector depending on where it is, which would also change how models and exported
 formulas are read back.
 
-### 20. Mixing integers and bit vectors is slow (known Z3 behavior; documentation)
+### 20. Mixing integers and bit vectors is slow (known Z3 behavior; documented)
 
 Formulas that convert between the two with `bv2int` (or `int2bv` on non-constant terms) can make Z3
 very slow: proving the overflow-free average, as `bv2int(Average, false) = (bv2int(x, false) +
 bv2int(y, false)) div 2`, did not finish in a minute, against 0.01 s for the same property in pure
-64-bit bit vectors. The README's bit-vector section could say so, and suggest staying within bit
-vectors (with a wider width, or `zero_extend` once 18 is done).
+64-bit bit vectors. The README says so, and suggests staying within bit vectors.
 
-### 21. Integer encodings of finite domains are slow (known Z3 behavior; documentation)
+### 21. Integer encodings of finite domains are slow (known Z3 behavior; documented)
 
 Integers from 1 to 9 are a poor encoding for Sudoku-like problems: Z3 5.4.1 takes 20 to 25 s to find
 any 9x9 Latin square (distinct rows and columns) over them, and the time grows quickly with the size
@@ -231,16 +230,16 @@ second. This is not incremental mode: one check of the whole problem is just as 
 in `z3.pl` than elsewhere, since every `z3_push` runs a check, so a problem's rules are solved before
 its data (such as the clues) are pushed; pushing the data first helps. `examples/smt2/` has the Latin
 square in the three encodings, with a script that times them, and `examples/sudoku.pl` explains its
-choice of an enumeration sort. The README could mention this next to enumeration sorts.
+choice of an enumeration sort. The README mentions this next to enumeration sorts.
 
-### 22. Pushing inside forall/2 does nothing (documentation)
+### 22. Pushing inside forall/2 does nothing (documented)
 
 `z3_push/1` is undone on backtracking, like a Prolog binding, so `forall(member(F, Fs), z3_push(F))`,
 or any failure-driven loop, leaves nothing pushed, silently: the Sudoku example first returned grids
 that broke every rule because of this. It follows from the design, but it is an easy mistake. The README
-could warn about it and show the alternatives, `maplist(z3_push, Fs)` or one pushed conjunction.
+warns about it and shows the alternatives, `maplist(z3_push, Fs)` or one pushed conjunction.
 
-### 23. z3_push/1 fails at the end of an enumeration (documentation)
+### 23. z3_push/1 fails at the end of an enumeration (documented)
 
 Enumerating solutions by blocking each model with `z3_push(not(...))` ends with that push failing, since
 the last block makes the formulas inconsistent. A loop written with `z3_push/1` then fails as a whole,
@@ -263,13 +262,12 @@ There is now `z3_formula_status/2`, which gives `l_true`, `l_false` or `l_undef`
 formula is ill-typed, where `z3_is_implied/1` and `z3_is_consistent/1` just fail when the answer is no, when
 Z3 cannot decide, and for a type error. The examples use them.
 
-### 26. z3_explain/2 may not be minimal when Z3 cannot decide (documentation, or small)
+### 26. z3_explain/2 may not be minimal when Z3 cannot decide (done)
 
 QuickXplain takes an undecided check for a consistent one, so after a timeout `z3_explain/2` (and
-`z3_minimal_core/2`) can keep formulas that are not needed, and nothing says so. The core is still
-inconsistent. The documentation should mention it; a variant could also report whether the core is known
-to be minimal. Until then, `minimal/1` in `examples/sudoku.pl` and
-`examples/knights_knaves.pl` checks the core again.
+`z3_minimal_core/2`) can keep formulas that are not needed; the core is still inconsistent. The README now
+says so, and `z3_explain/3` tells whether the core is known to be minimal. `examples/sudoku.pl` and
+`examples/knights_knaves.pl` use it.
 
 ### 27. Declaring the same enumeration twice (small)
 
@@ -283,5 +281,4 @@ as `z3_declare_datatype/2` does.
 With 6 and 10 done, the small items, 14 to 16, can be done at any time, and parametric datatypes
 (a leftover of 6) when needed; 11 when
 independent queries on shared declarations are needed; and 13 when SWI-Prolog's `undo/1` is fixed.
-Of the newer items, 18 is the most useful, and 20 to 23 are documentation that can go into the README
-together.
+Of the newer items, 18 is the most useful.
