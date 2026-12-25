@@ -137,30 +137,22 @@ kind(P, P-Kind) :-
     ).
 
 % ------------------------------------------------------------------------------------------------
-% The puzzles: who is on the island, and what they say.
+% The puzzles: who is on the island, and what they say. question/2, below, has them in words.
 
-% A says: "We are both knaves."
 puzzle(both_knaves, [a, b], [says(a, knave(a) and knave(b))]).
 
-% A says: "At least one of us is a knave."
 puzzle(at_least_one, [a, b], [says(a, knave(a) or knave(b))]).
 
-% A says: "We are the same kind." B says: "We are of different kinds."
 puzzle(same_kind, [a, b], [says(a, knight(a) <=> knight(b)),
                            says(b, not(knight(a) <=> knight(b)))]).
 
-% A says: "All of us are knaves." B says: "Exactly one of us is a knight."
 puzzle(three, [a, b, c], [says(a, knave(a) and knave(b) and knave(c)),
                           says(b, knights(1, [a, b, c]))]).
 
-% A says: "I am a knight."
 puzzle(self_praise, [a], [says(a, knight(a))]).
 
-% A says: "I am a knave."
 puzzle(liar, [a], [says(a, knave(a))]).
 
-% A says: "B is a knight." B says: "A is a knave." C says: "A is a knight." D says: "C and I are of
-% different kinds."
 puzzle(paradox, [a, b, c, d], [says(a, knight(b)),
                                says(b, knave(a)),
                                says(c, knight(a)),
@@ -198,7 +190,7 @@ answer(paradox, Conflicting) :-
     puzzle(paradox, _, Statements),
     maplist(statement_formula, Statements, Formulas),
     (   z3_explain(Formulas, Core), minimal(Core)
-    ->  findall(S, ( member(F, Core), nth1(I, Formulas, G), G == F, nth1(I, Statements, S) ),
+    ->  findall(S, ( member(S, Statements), statement_formula(S, F), memberchk(F, Core) ),
                 Conflicting)
     ;   Conflicting = unknown
     ).
@@ -269,15 +261,15 @@ pigeonhole(Holes, [x | People], [says(x, knight(x) <=> F)]) :-
     findall(P, ( between(1, Pigeons, I), between(1, Holes, H), pigeon(I, H, P) ), People),
     findall(Somewhere,
             ( between(1, Pigeons, I),
-              findall(knight(P), ( between(1, Holes, H), pigeon(I, H, P) ), Ps),
-              foldl([A, B, A or B]>>true, Ps, not(knight(x) <=> knight(x)), Somewhere) ),
+              findall(knight(P), ( between(1, Holes, H), pigeon(I, H, P) ), [K | Ks]),
+              foldl([A, B, A or B]>>true, Ks, K, Somewhere) ),
             Placed),
     findall(knave(P) or knave(Q),
             ( between(1, Holes, H), between(1, Pigeons, I), between(1, Pigeons, J), I < J,
               pigeon(I, H, P), pigeon(J, H, Q) ),
             Apart),
-    append(Placed, Apart, Claims),
-    foldl([A, B, A and B]>>true, Claims, knight(x) <=> knight(x), F).
+    append(Placed, Apart, [C | Claims]),
+    foldl([A, B, A and B]>>true, Claims, C, F).
 
 pigeon(I, H, P) :- format(atom(P), "p_~w_~w", [I, H]).
 

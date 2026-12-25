@@ -38,10 +38,11 @@
 
 %! example(?Name, -Answer) is nondet.
 %  Answer is the result of the example Name, computed from a fresh solver.
+%  findall/3 undoes the pushes, so the formulas of one example do not affect what follows.
 example(Name, Answer) :-
     question(Name, _),
     z3_reset,
-    answer(Name, Answer).
+    findall(A, answer(Name, A), [Answer]).
 
 %! example(?Name) is nondet.
 %  Runs the example Name, printing its question and answer.
@@ -68,21 +69,24 @@ bits(W, T, E) :- T =.. [F | Args], maplist(bits(W), Args, EArgs), E =.. [F | EAr
 %  Answer is yes if Formula holds for all values of its constants, of Width bits. Otherwise it is
 %  counterexample(Values), with Values the constants Vars, as Name = Value, where Formula fails;
 %  signed(Vars) gives them as signed numbers. Answer is unknown if Z3 cannot decide, as after a
-%  timeout. findall/3 undoes the push.
+%  timeout. Leaves not(Formula) pushed: Formula always holds exactly when that has no solution.
 prove(W, Formula, Vars, Answer) :-
     bits(W, Formula, F),
-    findall(A, refute(W, F, Vars, A), [Answer]).
-
-% F always holds exactly when not(F) has no solution.
-refute(W, F, Vars, Answer) :-
-    z3_push(not(F), Status),
-    Status \== l_type_error,
+    push_checked(not(F), Status),
     (   Status == l_false
     ->  Answer = yes
     ;   Status == l_true, z3_model(M)
     ->  values(W, Vars, M.constants, Values),
         Answer = counterexample(Values)
     ;   Answer = unknown
+    ).
+
+% Pushes Formula, and gives the status: l_true, l_false, or l_undef if Z3 cannot decide. An ill-typed
+% formula is an error.
+push_checked(Formula, Status) :-
+    (   z3_push(Formula, S), S \== l_type_error
+    ->  Status = S
+    ;   type_error(well_typed_formula, Formula)
     ).
 
 values(W, signed(Vars), Constants, Values) :- !,
@@ -196,7 +200,7 @@ answer(divide_by_3, Answer) :-
     between(1, 15, S),
     bits(16, forall([x:bv(16)], implies(bvult(x, 256), bvlshr(bvmul(x, m:bv(16)), S) = bvudiv(x, 3))),
          F),
-    z3_push(F, Status),
+    push_checked(F, Status),
     Status \== l_false,       % an undecided shift might be the smallest, so stop there
     !,
     (   Status == l_true, z3_model(Model)
@@ -223,6 +227,10 @@ expected(divide_by_3, shift(9)-multiplier(171)).
 test(answers, [forall(expected(Name, Expected))]) :-
     example(Name, Answer),
     assertion(Answer == Expected).
+
+test(ill_typed, [error(type_error(well_typed_formula, _))]) :-
+    z3_reset,
+    prove(32, bvand(x:bv(32), 1) = true, [x], _).
 
 % With a timeout too short to decide, an answer may be unknown, but not wrong.
 test(timeout, [ forall(member(Name, [popcount, average, abs_negative, divide_by_3])),

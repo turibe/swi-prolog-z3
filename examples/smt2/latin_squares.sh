@@ -12,10 +12,9 @@ dir=$(cd "$(dirname "$0")" && pwd)
 command -v z3 > /dev/null || { echo "z3 is not on the PATH" >&2; exit 2; }
 z3 --version
 
+TIMEFORMAT=%2R
 for encoding in int enum bv; do
   file="$dir/latin_square_$encoding.smt2"
-  start=$(date +%s.%N 2>/dev/null || date +%s)
-  result=$(z3 -T:"$limit" "$file")
-  end=$(date +%s.%N 2>/dev/null || date +%s)
-  printf '%-5s %-8s %6.2f s\n' "$encoding" "$result" "$(echo "$end - $start" | bc)"
+  output=$( { time z3 -T:"$limit" "$file"; } 2>&1 )       # the result, then the time
+  printf '%-5s %s s\n' "$encoding" "${output//$'\n'/ }"
 done

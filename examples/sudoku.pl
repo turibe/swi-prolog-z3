@@ -135,24 +135,14 @@ distinct_cells(Cells, Distinct) :-
     findall(Cell:digit, member(Cell, Cells), Typed),
     Distinct =.. [distinct | Typed].
 
-distinct_cells(Cells) :-
-    distinct_cells(Cells, Distinct),
-    push_consistent(Distinct).
+% The rules are one formula, a conjunction, so Z3 checks them once, not 27 times.
+rules(All) :-
+    findall(Distinct, ( group(_, Cells), distinct_cells(Cells, Distinct) ), Rules),
+    All =.. [and | Rules].
 
 push_rules :-
-    declare_digits,
-    push_groups.
-
-% The rules are pushed as one formula, a conjunction, so Z3 checks them once, not 27 times.
-% Succeeds too when Z3 cannot decide.
-push_groups :-
-    push_groups(Status),
-    Status \== l_false.
-
-push_groups(Status) :-
-    findall(Distinct, ( group(_, Cells), distinct_cells(Cells, Distinct) ), Rules),
-    conjunction(Rules, All),
-    push_checked(All, Status).
+    rules(All),
+    push_consistent(All).
 
 %! push_puzzle(+Puzzle) is semidet.
 %  Pushes the rules and the clues of Puzzle. Fails if Z3 finds that it has no solution. Raises a
@@ -164,8 +154,9 @@ push_puzzle(Puzzle) :-
     check_puzzle(Puzzle),
     declare_digits,
     clues(Puzzle, Clues),
-    maplist(push_consistent, Clues),
-    push_groups.
+    All =.. [and, true | Clues],       % one formula, so one check; true is for a puzzle with no clues
+    push_consistent(All),
+    push_rules.
 
 check_puzzle(Puzzle) :-
     must_be(list, Puzzle),
@@ -179,9 +170,6 @@ check_row(Row) :-
     ->  true
     ;   domain_error(sudoku_row, Row)
     ).
-
-conjunction([F], F) :- !.
-conjunction([F | Fs], F and G) :- conjunction(Fs, G).
 
 %! clues(+Puzzle, -Clues) is det.
 %  Clues are the equations Cell = Value, such as c19 = d9, for the filled cells of Puzzle, nine
@@ -270,16 +258,10 @@ count_more(Rows, N, Limit, Count) :-
 %  Prints a grid of nine rows, with lines between the boxes.
 print_grid(Rows) :-
     forall(nth1(R, Rows, Row),
-           (   ( R =:= 4 ; R =:= 7 ) -> format("  ------+-------+------~n"), print_row(Row)
-           ;   print_row(Row)
-           )).
+           ( ( memberchk(R, [4, 7]) -> format("  ------+-------+------~n") ; true ),
+             print_row(Row) )).
 
-print_row([A, B, C, D, E, F, G, H, I]) :-
-    maplist(digit_char, [A, B, C, D, E, F, G, H, I], Cs),
-    format("  ~w ~w ~w | ~w ~w ~w | ~w ~w ~w~n", Cs).
-
-digit_char(D, '.') :- D == 0, !.
-digit_char(D, D).
+print_row(Row) :- format("  ~w ~w ~w | ~w ~w ~w | ~w ~w ~w~n", Row).
 
 % ------------------------------------------------------------------------------------------------
 % The puzzles.
@@ -345,26 +327,17 @@ question(impossible,
 question(diagonals,
          "Fill an empty grid so that both diagonals, too, have nine different digits.").
 
-answer(classic, Answer) :-
-    puzzle(classic, Puzzle),
+answer(Name, Answer) :-
+    memberchk(Name, [classic, hardest]),
+    puzzle(Name, Puzzle),
     solve(Puzzle, Rows),
     grid_answer(Rows, Answer).
 
-answer(hardest, Answer) :-
-    puzzle(hardest, Puzzle),
-    solve(Puzzle, Rows),
-    grid_answer(Rows, Answer).
-
-% Find the solution, rule it out, and check that nothing is left.
+% Find the solution, rule it out, and check that nothing is left: count up to one solution.
 answer(unique, Answer) :-
     puzzle(hardest, Puzzle),
-    push_solution(Puzzle, Rows),
-    (   Rows == unknown
-    ->  Answer = unknown
-    ;   different_from(Rows, Different),
-        z3_push(Different, Status),
-        unique_answer(Status, Answer)
-    ).
+    count_solutions(Puzzle, 1, Count),
+    unique_answer(Count, Answer).
 
 answer(few_clues, Count) :-
     puzzle(few_clues, Puzzle),
@@ -374,30 +347,37 @@ answer(few_clues, Count) :-
 % rules, cannot all hold: removing any one of them would leave a puzzle with a solution. The answer
 % gives each clue as cell(Row, Column) = Digit.
 answer(impossible, Conflicting) :-
-    puzzle(impossible, Puzzle),
+    declare_digits,
     push_rules,
+    conflicting_clues(Conflicting).
+
+% A variant is one more rule: here, two more groups.
+answer(diagonals, Answer) :-
+    declare_digits,
+    push_rules,
+    findall(Cell, ( index(I), cell(I, I, Cell) ), Down),
+    findall(Cell, ( index(I), C is 10 - I, cell(I, C, Cell) ), Up),
+    maplist(distinct_cells, [Down, Up], Diagonals),
+    maplist(push_consistent, Diagonals),
+    solution_rows(Rows),
+    grid_answer(Rows, Answer).
+
+% With the rules already pushed.
+conflicting_clues(Conflicting) :-
+    puzzle(impossible, Puzzle),
     clues(Puzzle, Clues),
     (   z3_explain(Clues, Core), minimal(Core)
     ->  maplist(clue_cell, Core, Conflicting)
     ;   Conflicting = unknown
     ).
 
-% A variant is one more rule: here, two more groups.
-answer(diagonals, Answer) :-
-    push_rules,
-    findall(Cell, ( index(I), cell(I, I, Cell) ), Down),
-    findall(Cell, ( index(I), C is 10 - I, cell(I, C, Cell) ), Up),
-    distinct_cells(Down),
-    distinct_cells(Up),
-    solution_rows(Rows),
-    grid_answer(Rows, Answer).
-
 grid_answer(unknown, unknown) :- !.
 grid_answer(Rows, grid(Rows)).
 
-unique_answer(l_false, yes).
-unique_answer(l_true, no).
-unique_answer(l_undef, unknown).
+unique_answer(1, yes).
+unique_answer(more(1), no).
+unique_answer(at_least(1), unknown).
+unique_answer(unknown, unknown).
 
 % ------------------------------------------------------------------------------------------------
 
@@ -440,11 +420,11 @@ test(impossible) :-
     example(impossible, Conflicting),
     minimal_conflict(Conflicting).
 
-% With a timeout like this one, z3_explain/2 can find a set of clues that is not minimal, which is no answer.
+% With a timeout like this one, z3_explain/2 can find a set of clues that is not minimal, which is no
+% answer. The rules are pushed before the timeout is set, so that Z3 has solved them.
 test(impossible_timeout, [cleanup(z3_set_timeout(0))]) :-
     z3_reset,
-    z3_set_timeout(40),
-    example(impossible, Conflicting),
+    findall(C, ( declare_digits, push_rules, z3_set_timeout(10), conflicting_clues(C) ), [Conflicting]),
     z3_set_timeout(0),
     (   Conflicting == unknown -> true ; minimal_conflict(Conflicting) ).
 
@@ -452,22 +432,19 @@ test(impossible_timeout, [cleanup(z3_set_timeout(0))]) :-
 minimal_conflict(Conflicting) :-
     assertion(memberchk(cell(1, 7) = 8, Conflicting)),
     maplist(clue_cell, Clues, Conflicting),
-    assertion(\+ consistent(Clues)),
-    forall(select(_, Clues, Rest), assertion(consistent(Rest))).
-
-consistent(Clues) :-
     z3_reset,
     declare_digits,
-    maplist(z3_push, Clues),
-    push_groups(Status),
-    Status == l_true.
+    push_rules,
+    All =.. [and, true | Clues],
+    assertion(formula_status(All, l_false)),
+    assertion(minimal(Clues)).
 
 % One puzzle, or example, leaves nothing behind for the next, in the same query.
 test(solve_repeatedly) :-
     z3_reset,
     puzzle(classic, Classic),
     puzzle(hardest, Hardest),
-    example(diagonals, _),
+    example(unique, _),
     solve(Classic, Rows1),
     solve(Hardest, Rows2),
     solve(Classic, Rows3),
@@ -504,9 +481,7 @@ test(timeout, [cleanup(z3_set_timeout(0))]) :-
     z3_reset,
     z3_set_timeout(1),
     forall(question(Name, _),
-           (   assertion(example(Name, _)),
-               forall(example(Name, Answer), assertion(acceptable(Name, Answer)))
-           )).
+           assertion(( example(Name, Answer), acceptable(Name, Answer) ))).
 
 acceptable(_, unknown) :- !.
 acceptable(classic, grid(Rows)) :- puzzle(classic, P), valid(Rows, P).
