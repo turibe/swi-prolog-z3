@@ -99,18 +99,13 @@ declare_digits :-
     ;   permission_error(declare, sort, digit)
     ).
 
-% Pushes Formula, and gives the status: l_true, l_false, or l_undef if Z3 cannot decide. An ill-typed
-% formula is an error, not a contradiction: it can come from a name already used with another sort.
-push_checked(Formula, Status) :-
-    (   z3_push(Formula, S), S \== l_type_error
-    ->  Status = S
+% Pushes Formula; fails only if Z3 finds a contradiction. An ill-typed formula is an error, not a
+% contradiction: it can come from a name already used with another sort.
+push_consistent(Formula) :-
+    (   z3_push(Formula, Status), Status \== l_type_error
+    ->  Status \== l_false
     ;   type_error(well_typed_formula, Formula)
     ).
-
-% Fails only if Z3 finds a contradiction.
-push_consistent(Formula) :-
-    push_checked(Formula, Status),
-    Status \== l_false.
 
 % Without any one of the formulas in Core, the rest are consistent. z3_explain/2 can keep formulas that
 % are not needed when Z3 cannot decide, as after a timeout; then this fails.
