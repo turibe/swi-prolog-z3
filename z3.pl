@@ -186,7 +186,10 @@ reset_globals :-
     initialize_type_inference_map.
 
 %! z3_declare_enum(+EnumName,+ValueList)
-%  Declares the given enum type, as ranging over the given list of values.
+%  Declares the given enum type, as ranging over the given list of values. This is not undone by
+%  backtracking; z3_reset/0 clears it. Declaring it again with the same values, in any order, does
+%  nothing, so code that declares its enums can run more than once; with other values, it raises a
+%  `permission_error`.
 z3_declare_enum(N,V) :- get_global_handle(H),
                         z3_declare_enum(H,N,V),
                         add_datatype_functions_to_type_map(H).
@@ -2071,6 +2074,15 @@ test(enums_basic, [setup(reset_globals), cleanup(free_globals),
     z3_push(x <> apple),
     z3_model(M),
     Z = M.constants.
+
+test(enum_redeclare, [setup(reset_globals), cleanup(free_globals),
+                      error(permission_error(declare, datatype, fruit))]) :-
+    z3_declare_enum(fruit, [apple, banana, pear]),
+    z3_push(x:fruit <> pear),
+    z3_declare_enum(fruit, [pear, apple, banana]),
+    z3_push(x <> apple),
+    z3_is_implied(x = banana),
+    z3_declare_enum(fruit, [apple, banana]).
 
 test(enum_declarations, [setup(reset_globals), cleanup(free_globals),
                           true(DeclSorted == [(black/0):color, (white/0):color])

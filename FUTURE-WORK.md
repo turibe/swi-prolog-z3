@@ -271,12 +271,10 @@ inconsistent. The documentation should mention it; a variant could also report w
 to be minimal. Until then, `minimal/1` in `examples/sudoku.pl` and
 `examples/knights_knaves.pl` checks the core again.
 
-### 27. Declaring the same enumeration twice (small)
+### 27. Declaring the same enumeration twice (done)
 
-A second `z3_declare_enum/2` for a sort fails, with a message, even with the same values, so code that
-declares its sort and may run twice has to check `z3_enum_declarations/1` first, as `declare_digits/0` in
-`examples/sudoku.pl` does. It could succeed for the same values, and raise a `permission_error` for others,
-as `z3_declare_datatype/2` does.
+`z3_declare_enum/2` now succeeds if the sort is already declared with the same values, in any order, and
+raises a `permission_error` for other values, as `z3_declare_datatype/2` does. It used to fail for both.
 
 ## Suggested order
 

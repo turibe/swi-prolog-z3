@@ -85,19 +85,11 @@ digit_value(D, Value) :-
     ;   atom_concat(d, D, Value)
     ).
 
-% Enumeration sorts are not undone on backtracking, and can't be declared twice; z3_reset/0 forgets
-% them. So digit is declared only if it is not there yet. A digit with other values, which would allow
-% other grids, is an error.
+% Enumeration sorts are not undone on backtracking, but declaring one again with the same values is fine. A
+% digit with other values, which would allow other grids, is an error.
 declare_digits :-
     findall(V, ( index(D), digit_value(D, V) ), Values),
-    z3_enum_declarations(Enums),
-    findall(V, member((V/0):digit, Enums), Declared),
-    (   msort(Declared, Values)
-    ->  true
-    ;   Declared == [], z3_declare_enum(digit, Values)
-    ->  true
-    ;   permission_error(declare, sort, digit)
-    ).
+    z3_declare_enum(digit, Values).
 
 % Pushes Formula; fails only if Z3 finds a contradiction. An ill-typed formula is an error, not a
 % contradiction: it can come from a name already used with another sort.
@@ -461,7 +453,7 @@ test(cell_in_use, [error(type_error(well_typed_formula, _))]) :-
     puzzle(classic, Puzzle),
     solve(Puzzle, _).
 
-test(digit_in_use, [error(permission_error(declare, sort, digit)), cleanup(z3_reset)]) :-
+test(digit_in_use, [error(permission_error(declare, datatype, digit)), cleanup(z3_reset)]) :-
     z3_reset,
     z3_declare_enum(digit, [d0, d1, d2, d3, d4, d5, d6, d7, d8, d9]),
     puzzle(classic, Puzzle),

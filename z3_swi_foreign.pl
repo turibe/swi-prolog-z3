@@ -114,6 +114,8 @@ prolog:message(z3_message(F,L)) --> {swritef(S, F, L)}, [S].
 %! z3_declare_enum(+Handle, +EnumName, +ValueList)
 %  Declares an enumeration type EnumName with values in ValueList.
 %  Example: `z3_declare_enum(H, color, [black, white, red])`.
+%  If EnumName is already declared, succeeds if it has the same values, in any order, and raises
+%  `permission_error(declare, datatype, EnumName)` if not.
 %  (Defined in `z3_swi_foreign.c`.)
 
 %! z3_declare_datatypes(+Handle, +Datatypes) is det.
@@ -828,11 +830,26 @@ test(enum_compound_value, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H)),
                            throws(error(type_error(atom, f(x)), _))] ) :-
     z3_declare_enum(H, c, [f(x)]).
 
-test(enum_redeclare_fails, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))] ) :-
+test(enum_redeclare_same, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))] ) :-
     z3_declare_enum(H, c, [red, green]),
-    \+ z3_declare_enum(H, c, [red, green]),
+    z3_declare_enum(H, c, [red, green]),
+    z3_declare_enum(H, c, [green, red]),
+    z3_enum_declarations(H, Ds),
+    msort(Ds, Sorted),
+    assertion(Sorted == [(green/0):c, (red/0):c]),
     z3_assert(H, x:c <> red),
     z3_check(H, l_true).
+
+test(enum_redeclare_different, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H)),
+                                forall(member(Values, [[red], [red, blue], [red, red], [red, green, blue]])),
+                                throws(error(permission_error(declare, datatype, c), _))] ) :-
+    z3_declare_enum(H, c, [red, green]),
+    z3_declare_enum(H, c, Values).
+
+test(enum_redeclare_datatype, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H)),
+                               throws(error(permission_error(declare, datatype, l), _))] ) :-
+    z3_declare_datatypes(H, [l-[nil, cons(head:int, tail:l)]]),
+    z3_declare_enum(H, l, [nil, cons]).
 
 % bv_numeral used to keep going on a non-boolean element, using uninitialized bits.
 test(bv_numeral_bad_lists, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H)),
