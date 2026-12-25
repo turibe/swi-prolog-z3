@@ -1427,6 +1427,13 @@ test(bvsub_no_underflow) :-
 
 :- begin_tests(z3pl_strings, [setup(reset_globals), cleanup(free_globals)]).
 
+test(regular_expressions) :-
+    z3_push(str_in_re(s, re_concat(str_to_re("a"), re_loop(re_range("0", "9"), 2)))),   % s is a string
+    z3_push(str_len(s) < 4 and str_to_int(str_substr(s, 1, 2)) = 42),
+    assertion(z3_is_implied(s = "a42")),
+    assertion(\+ z3_is_consistent(str_in_re(s, re_comp(re_all)))),
+    z3_is_consistent(str_in_re(s, re_star(re_allchar)), Answer), assertion(Answer == yes).
+
 test(string_constraints) :-
     z3_push(s:string = str_concat("ab", t)),
     z3_push(str_len(s) = 5),

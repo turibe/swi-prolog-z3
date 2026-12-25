@@ -236,6 +236,7 @@ prolog_sort('Int', Sort) :- !, Sort = int.
 prolog_sort('Real', Sort) :- !, Sort = real.
 prolog_sort('Bool', Sort) :- !, Sort = bool.
 prolog_sort('String', Sort) :- !, Sort = string.
+prolog_sort('RegEx', Sort) :- !, Sort = regex.
 prolog_sort(array(I0, V0), Sort) :- !, Sort = array(I, V), prolog_sort(I0, I), prolog_sort(V0, V).
 prolog_sort(Sort, Sort).
 
