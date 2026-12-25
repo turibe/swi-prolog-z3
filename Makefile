@@ -4,6 +4,7 @@
 #   make test       build, then run the unit tests
 #   make einstein   build, then solve the Einstein puzzle in examples/einstein.pl
 #   make leaks      build, then check the C code for memory leaks (macOS only; see test/leaks.pl)
+#   make kept-functions  update z3_kept.h for a newer Z3 API (see the comment there)
 #   make clean      remove the built library
 #
 # Point the build at your Z3 install by overriding these, for example:
@@ -48,11 +49,11 @@ else
   FIX_Z3_PATH = true
 endif
 
-.PHONY: all test einstein leaks clean
+.PHONY: all test einstein leaks clean kept-functions
 
 all: $(LIB)
 
-$(LIB): $(SRC)
+$(LIB): $(SRC) z3_kept.h
 	$(SWIPL_LD) $(CFLAGS) $(LDFLAGS) -I$(Z3_INCLUDE) -L$(Z3_LIBDIR) -o z3_swi_foreign -shared $(SRC) -lz3
 	@$(FIX_Z3_PATH)
 
@@ -75,6 +76,15 @@ leaks: $(LIB)
 	@if [ "$$(uname -s)" != Darwin ]; then echo "make leaks needs macOS's leaks tool"; exit 1; fi
 	@MallocStackLogging=1 $(SWIPL) -q test/leaks.pl $(LEAK_ITERATIONS) 2>"$(LEAKS_LOG)" \
 	  || { echo "(messages from the workload are in $(LEAKS_LOG))"; exit 1; }
+
+# Regenerates the list of Z3 functions in z3_kept.h (keeping the comment at its top) from the Z3 headers.
+kept-functions:
+	@sed -n '1,/^#define KEEP/p' z3_kept.h > z3_kept.h.new && echo >> z3_kept.h.new
+	@cat $(Z3_INCLUDE)/z3*.h \
+	  | sed -nE 's/^ *(Z3_ast|Z3_sort|Z3_func_decl|Z3_app|Z3_pattern) +(Z3_API +)?(Z3_[A-Za-z0-9_]+) *\(.*/\1 \3/p' \
+	  | grep -vE '_to_(ast|app|func_decl)$$| Z3_to_' | sort -k2 -u \
+	  | awk '{ printf "#define %s(...) KEEP(%s, %s(__VA_ARGS__))\n", $$2, $$1, $$2 }' >> z3_kept.h.new
+	@mv z3_kept.h.new z3_kept.h
 
 clean:
 	rm -f $(LIB)

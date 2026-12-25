@@ -8,7 +8,7 @@ functions, bit vectors, arithmetic (nonlinear too, with exact irrational values 
 logic and equality, pseudo-Boolean `atleast`/`atmost`, strings, arrays, quantifiers and IEEE floating
 point; unsat cores, explanations and relaxations, optimization, timeouts and interrupts; SMT-LIB2 import
 and export; algebraic datatypes; and Prolog variables in formulas, with `z3_label/1`. Still open:
-items 11 and 12, the leftovers listed under the items that are done, and items 13 to 17, 19 and 24.
+items 11 and 12, the leftovers listed under the items that are done, and items 13 to 17, 19, 24 and 28.
 
 ## Gaps in what is already there
 
@@ -270,6 +270,13 @@ says so, and `z3_explain/3` tells whether the core is known to be minimal. `exam
 
 `z3_declare_enum/2` now succeeds if the sort is already declared with the same values, in any order, and
 raises a `permission_error` for other values, as `z3_declare_datatype/2` does. It used to fail for both.
+
+### 28. Formulas with repeated subterms (moderate)
+
+A term that uses the same subterm many times is converted once for each use, in both directions, so a
+term such as `f(T) + f(T)`, nested, takes time exponential in its depth, although Prolog and Z3 both store
+`T` once. The conversions in `z3_swi_foreign.c` could remember the subterms they have converted. Type
+inference and the other passes over a formula in Prolog would need the same.
 
 ## Suggested order
 

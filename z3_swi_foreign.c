@@ -58,36 +58,6 @@
 
 // *************************************************************************
 
-// Sorts Z3 accepts in arithmetic comparisons such as <; Bool is converted with (ite b 1 0).
-bool numeric_sort(Z3_context ctx, Z3_sort s) {
-  Z3_sort_kind k = Z3_get_sort_kind(ctx, s);
-  return (k == Z3_BOOL_SORT || k == Z3_INT_SORT || k == Z3_REAL_SORT);
-}
-
-// Sorts Z3 lets mix in an equality: Int and Real only (Bool = Int is a sort error).
-bool arith_sort(Z3_context ctx, Z3_sort s) {
-  Z3_sort_kind k = Z3_get_sort_kind(ctx, s);
-  return (k == Z3_INT_SORT || k == Z3_REAL_SORT);
-}
-
-Z3_ast mk_int_var(Z3_context ctx, const char * name) {
-  Z3_sort INT_SORT = Z3_mk_int_sort(ctx);
-  Z3_sort ty = INT_SORT;
-  Z3_symbol s = Z3_mk_string_symbol(ctx, name);
-  return Z3_mk_const(ctx, s, ty);
-}
-
-// Any binary term will work as the key (here, choose "div").
-// In Prolog, we convert them to f/N terms --- see z3_enum_declarations and z3_declarations.
-
-Z3_ast mk_ast_key(Z3_context ctx, const char * name, const int64_t arity)
-{
-  Z3_sort INT_SORT = Z3_mk_int_sort(ctx);
-  Z3_ast v1 = mk_int_var(ctx, name);
-  Z3_ast v2 = Z3_mk_int64(ctx, arity, INT_SORT);
-  return Z3_mk_div(ctx, v1, v2); // closest to F/N
-}
-
 // From Z3 examples/c/test_capi.c:
 /**
    \brief Check whether the logical context is satisfiable.
@@ -152,7 +122,8 @@ static pthread_mutex_t contexts_lock = PTHREAD_MUTEX_INITIALIZER;
 
   Model blobs may be garbage collected in SWI-Prolog's gc thread, while another thread is using the
   context. Z3 contexts are not thread-safe, so the release hook does not call Z3. It queues the model
-  on pending_models instead, and the next call that uses the handle releases it.
+  on h->pending instead, and the next call that uses the handle releases it. ASTs held by Prolog
+  (see z3_ast_blob) are released in the same way.
 
   Threads: a handle may be shared between Prolog threads. Every predicate that takes a handle holds
   h->lock for its whole run (see lock_handle and the *_locked functions), so calls on one handle are
@@ -162,6 +133,8 @@ static pthread_mutex_t contexts_lock = PTHREAD_MUTEX_INITIALIZER;
   sees signals after Z3 returns.
   Lock order: h->lock before h->pending_lock. Blob release hooks only take pending_lock.
 */
+
+typedef struct HandleStruct *handle;
 
 struct HandleStruct {
   Z3_context ctx; // NULL once the context has been deleted
@@ -174,15 +147,20 @@ struct HandleStruct {
   unsigned timeout_ms;          // from z3_set_timeout/2, 0 for none; also given to optimizers
   struct bound_variable *bound; // quantifier variables in scope while term_to_ast converts a body
   size_t num_bound, max_bound;
+  Z3_ast_vector kept;           // the ASTs in use by the current call (see AST lifetimes)
+  handle outer;                 // while locked: the handle this thread had locked before, or NULL
 
   pthread_mutex_t lock;          // held for the whole of any predicate that uses this handle
   atomic_int refcount;           // handle blob + one per live model blob
   pthread_mutex_t pending_lock;  // protects ctx becoming NULL and the pending_models list
-  Z3_model *pending_models;      // models garbage collected but not yet released in Z3
+  struct pending *pending;       // models and ASTs garbage collected but not yet released in Z3
   size_t num_pending, max_pending;
 };
 
-typedef struct HandleStruct *handle;
+struct pending {   // one of these is NULL
+  Z3_model model;
+  Z3_ast ast;
+};
 
 struct bound_variable {
   atom_t name;
@@ -195,6 +173,71 @@ struct ModelStruct {
 };
 
 typedef struct ModelStruct *model_ref;
+
+/*
+  AST lifetimes. The handle's context counts references (Z3_mk_context_rc), so that Z3 frees the ASTs of
+  formulas that have been popped; Z3_mk_context would keep all of them until the context is deleted. An
+  AST that Z3 returns is then only safe to use until the next call that makes or gets one, so keep_ast
+  holds a reference to it until the handle is unlocked. z3_kept.h makes every Z3 function that returns
+  an AST do this.
+
+  An AST used after that needs its own reference: the declaration maps and the solver take theirs,
+  z3_ast blobs take one in acquire_obj_blob, and initialize_handle takes one for the sorts in the handle.
+*/
+static _Thread_local handle current_handle = NULL; // the handle this thread locked last
+
+// Keeps a until the current handle is unlocked, and returns it. a can be NULL, after an error.
+static Z3_ast keep_ast(Z3_ast a) {
+  assert(current_handle != NULL);
+  if (a != NULL) Z3_ast_vector_push(current_handle->ctx, current_handle->kept, a);
+  return a;
+}
+
+// Called with h locked, before and after using its context. Calls can be nested, with different handles:
+// while z3_check waits, a signal handler can run any Prolog code.
+static void enter_handle(handle h) {
+  h->outer = current_handle;
+  current_handle = h;
+}
+
+static void leave_handle(handle h) {
+  assert(current_handle == h);
+  current_handle = h->outer;
+  h->outer = NULL;
+  if (h->ctx != NULL) Z3_ast_vector_resize(h->ctx, h->kept, 0);
+}
+
+#include "z3_kept.h"
+
+// Sorts Z3 accepts in arithmetic comparisons such as <; Bool is converted with (ite b 1 0).
+bool numeric_sort(Z3_context ctx, Z3_sort s) {
+  Z3_sort_kind k = Z3_get_sort_kind(ctx, s);
+  return (k == Z3_BOOL_SORT || k == Z3_INT_SORT || k == Z3_REAL_SORT);
+}
+
+// Sorts Z3 lets mix in an equality: Int and Real only (Bool = Int is a sort error).
+bool arith_sort(Z3_context ctx, Z3_sort s) {
+  Z3_sort_kind k = Z3_get_sort_kind(ctx, s);
+  return (k == Z3_INT_SORT || k == Z3_REAL_SORT);
+}
+
+Z3_ast mk_int_var(Z3_context ctx, const char * name) {
+  Z3_sort INT_SORT = Z3_mk_int_sort(ctx);
+  Z3_sort ty = INT_SORT;
+  Z3_symbol s = Z3_mk_string_symbol(ctx, name);
+  return Z3_mk_const(ctx, s, ty);
+}
+
+// Any binary term will work as the key (here, choose "div").
+// In Prolog, we convert them to f/N terms --- see z3_enum_declarations and z3_declarations.
+
+Z3_ast mk_ast_key(Z3_context ctx, const char * name, const int64_t arity)
+{
+  Z3_sort INT_SORT = Z3_mk_int_sort(ctx);
+  Z3_ast v1 = mk_int_var(ctx, name);
+  Z3_ast v2 = Z3_mk_int64(ctx, arity, INT_SORT);
+  return Z3_mk_div(ctx, v1, v2); // closest to F/N
+}
 
 static functor_t pair_functor; // "="
 static functor_t declaration_pair_functor; // ":"
@@ -217,7 +260,7 @@ void initialize_handle(handle handle) {
   DEBUG("Initializing handle %p\n", handle);
 
   Z3_config config = Z3_mk_config();  
-  handle->ctx = Z3_mk_context(config);
+  handle->ctx = Z3_mk_context_rc(config);
   Z3_context ctx = handle->ctx;
   DEBUG("Made context %p\n", ctx);
 
@@ -228,6 +271,10 @@ void initialize_handle(handle handle) {
 
   Z3_set_error_handler(ctx, z3_swi_error_handler);
   Z3_del_config(config);
+
+  handle->kept = Z3_mk_ast_vector(ctx);
+  Z3_ast_vector_inc_ref(ctx, handle->kept);
+  enter_handle(handle);
 
   handle->enum_sorts = Z3_mk_ast_map(ctx);
   Z3_ast_map_inc_ref(ctx, handle->enum_sorts);
@@ -242,7 +289,11 @@ void initialize_handle(handle handle) {
   handle->bool_sort = Z3_mk_bool_sort(ctx);
   handle->real_sort = Z3_mk_real_sort(ctx);
   handle->string_sort = Z3_mk_string_sort(ctx);
-
+  Z3_inc_ref(ctx, (Z3_ast) handle->int_sort);
+  Z3_inc_ref(ctx, (Z3_ast) handle->bool_sort);
+  Z3_inc_ref(ctx, (Z3_ast) handle->real_sort);
+  Z3_inc_ref(ctx, (Z3_ast) handle->string_sort);
+  leave_handle(handle);
 }
 
 // ***************************** HANDLE AND MODEL BLOBS ********************************************
@@ -253,20 +304,42 @@ static void handle_release_ref(handle h) {
     assert(h->ctx == NULL);
     pthread_mutex_destroy(&h->lock);
     pthread_mutex_destroy(&h->pending_lock);
-    free(h->pending_models);
+    free(h->pending);
     free(h->bound);
     free(h);
   }
 }
 
-// Releases the models queued by release_model_blob. The caller must hold h->lock, with h->ctx alive.
-static void drain_pending_models(handle h) {
+// Releases the models and ASTs queued by queue_pending. The caller must hold h->lock, with h->ctx alive.
+static void drain_pending(handle h) {
   pthread_mutex_lock(&h->pending_lock);
   for (size_t i = 0; i < h->num_pending; i++) {
-    Z3_model_dec_ref(h->ctx, h->pending_models[i]);
+    if (h->pending[i].model != NULL) Z3_model_dec_ref(h->ctx, h->pending[i].model);
+    if (h->pending[i].ast != NULL) Z3_dec_ref(h->ctx, h->pending[i].ast);
   }
   h->num_pending = 0;
   pthread_mutex_unlock(&h->pending_lock);
+}
+
+// Queues p for drain_pending, unless the context is gone, and p with it. For the blob release hooks, which
+// may run in any thread. Returns FALSE if memory runs out.
+static int queue_pending(handle h, struct pending p) {
+  int ok = TRUE;
+  pthread_mutex_lock(&h->pending_lock);
+  if (h->ctx != NULL) {
+    if (h->num_pending == h->max_pending) {
+      size_t new_max = h->max_pending == 0 ? 8 : 2 * h->max_pending;
+      struct pending *grown = realloc(h->pending, new_max * sizeof(struct pending));
+      if (grown != NULL) {
+        h->pending = grown;
+        h->max_pending = new_max;
+      }
+      else ok = FALSE;
+    }
+    if (ok) h->pending[h->num_pending++] = p;
+  }
+  pthread_mutex_unlock(&h->pending_lock);
+  return ok;
 }
 
 // Deletes the Z3 context and everything in it. Safe to call more than once.
@@ -274,7 +347,7 @@ static void drain_pending_models(handle h) {
 static void destroy_context(handle h) {
   pthread_mutex_lock(&h->pending_lock);
   if (h->ctx != NULL) {
-    h->num_pending = 0; // Z3_del_context frees these models too
+    h->num_pending = 0; // Z3_del_context frees these too
     free_handle_contents(h);
     h->ctx = NULL;
     atomic_fetch_sub(&live_contexts, 1);
@@ -299,24 +372,10 @@ static int write_handle_blob(IOSTREAM *s, atom_t a, int flags) {
 
 static int release_model_blob(atom_t a) {
   model_ref m = PL_blob_data(a, NULL, NULL);
-  handle h = m->h;
-  if (h != NULL) {
-    pthread_mutex_lock(&h->pending_lock);
-    if (h->ctx != NULL && m->model != NULL) {
-      if (h->num_pending == h->max_pending) {
-        size_t new_max = h->max_pending == 0 ? 8 : 2 * h->max_pending;
-        Z3_model *grown = realloc(h->pending_models, new_max * sizeof(Z3_model));
-        if (grown == NULL) {
-          pthread_mutex_unlock(&h->pending_lock);
-          return FALSE; // keep the blob; nothing else to do safely
-        }
-        h->pending_models = grown;
-        h->max_pending = new_max;
-      }
-      h->pending_models[h->num_pending++] = m->model;
-    }
-    pthread_mutex_unlock(&h->pending_lock);
-    handle_release_ref(h);
+  if (m->h != NULL) {
+    // If this fails, keep the blob; there is nothing else to do safely.
+    if (m->model != NULL && !queue_pending(m->h, (struct pending) { .model = m->model })) return FALSE;
+    handle_release_ref(m->h);
   }
   free(m);
   return TRUE;
@@ -386,12 +445,14 @@ static int lock_handle(term_t t, handle *hp) {
     pthread_mutex_unlock(&h->lock);
     return PL_existence_error("z3_handle", t);
   }
-  drain_pending_models(h);
+  drain_pending(h);
+  enter_handle(h);
   *hp = h;
   return TRUE;
 }
 
 static void unlock_handle(handle h) {
+  leave_handle(h);
   pthread_mutex_unlock(&h->lock);
 }
 
@@ -429,10 +490,10 @@ static int get_model(term_t t, handle h, Z3_model *model) {
   AST and symbol blobs, used by the debugging predicates (term_to_z3_ast/3, z3_ast_to_term/3,
   z3_ast_string/3, z3_symbol/3) and for the declaration returned by z3_declare_function/4.
 
-  The handle's context is created with Z3_mk_context (not Z3_mk_context_rc), which keeps every AST it
-  creates until the context is deleted, so these need no Z3 reference counting. A blob only has to keep
-  its handle's struct alive, and be used with that handle: once lock_handle has checked the handle is
-  live, an object belonging to it is valid.
+  An AST blob holds a reference to its AST in Z3, taken in the acquire hook and dropped, through
+  h->pending, when the blob is garbage collected; Z3 never frees symbols. A blob also has to keep its
+  handle's struct alive, and be used with that handle: once lock_handle has checked the handle is
+  live, get_obj checks that the object belongs to it, so an object of a freed handle is never used.
 
   The blob data is copied (no PL_BLOB_NOCOPY) and unique, so the same object for the same handle is
   always the same atom; for example, z3_symbol(H, a, S1), z3_symbol(H, a, S2) gives S1 == S2.
@@ -445,13 +506,20 @@ struct ObjStruct {
   handle h;
 };
 
+static PL_blob_t z3_ast_blob;
+
+// Runs in unify_obj, so with the handle locked.
 static void acquire_obj_blob(atom_t a) {
-  struct ObjStruct *o = PL_blob_data(a, NULL, NULL);
+  PL_blob_t *type;
+  struct ObjStruct *o = PL_blob_data(a, NULL, &type);
   atomic_fetch_add(&o->h->refcount, 1);
+  if (type == &z3_ast_blob) Z3_inc_ref(o->h->ctx, o->ptr);
 }
 
 static int release_obj_blob(atom_t a) {
-  struct ObjStruct *o = PL_blob_data(a, NULL, NULL);
+  PL_blob_t *type;
+  struct ObjStruct *o = PL_blob_data(a, NULL, &type);
+  if (type == &z3_ast_blob && !queue_pending(o->h, (struct pending) { .ast = o->ptr })) return FALSE;
   handle_release_ref(o->h);
   return TRUE;
 }
@@ -773,6 +841,12 @@ void free_handle_contents(handle h) {
   Z3_ast_map_dec_ref(ctx, h->enum_sorts);
   Z3_ast_map_dec_ref(ctx, h->enum_declarations);
 
+  Z3_dec_ref(ctx, (Z3_ast) h->int_sort);
+  Z3_dec_ref(ctx, (Z3_ast) h->bool_sort);
+  Z3_dec_ref(ctx, (Z3_ast) h->real_sort);
+  Z3_dec_ref(ctx, (Z3_ast) h->string_sort);
+  Z3_ast_vector_dec_ref(ctx, h->kept);
+
   Z3_del_context(ctx);
 }
 
@@ -1006,6 +1080,7 @@ static foreign_t z3_model_eval_foreign_locked(handle h, term_t handle_term, term
   if (!result) {
     return FALSE;
   }
+  keep_ast(result_ast);
   return z3_ast_to_term_internal(h->ctx, result_ast, result_term);
 }
 
@@ -1303,6 +1378,12 @@ static foreign_t z3_declare_enum_foreign_locked(handle h, term_t handle_term, te
   Z3_func_decl *enum_testers  = malloc(sizeof(Z3_func_decl) * n);
   Z3_sort s = Z3_mk_enumeration_sort(ctx, sort_name, n, enum_names, enum_consts, enum_testers);
 
+  // The first map operation below could free these otherwise.
+  for (i = 0; s != NULL && i < n; i++) {
+    keep_ast((Z3_ast) enum_consts[i]);
+    keep_ast((Z3_ast) enum_testers[i]);
+  }
+
   // NEXT: we should remember the enum_names so that Prolog atoms can be matched to them.
   // less important, the enum_testers can be used to define is_XXX unary predicates.
 
@@ -1568,6 +1649,7 @@ static foreign_t z3_declare_datatypes_foreign_locked(handle h, term_t specs) {
       ERROR("z3_declare_datatypes/2: Z3 could not make the datatypes (each needs a constructor that does not refer back to it)\n");
       ok = FALSE;
     }
+    for (size_t d = 0; ok && d < nd; d++) keep_ast((Z3_ast) sorts[d]);
   }
   for (size_t i = 0; i < nlists; i++) Z3_del_constructor_list(ctx, lists[i]);
   for (size_t i = 0; i < total; i++) Z3_del_constructor(ctx, all[i]);
@@ -3161,6 +3243,7 @@ static foreign_t z3_optimize_foreign_locked(handle h, term_t handle_term, term_t
   PL_put_nil(values);
   if (ok && status == Z3_L_TRUE) {
     Z3_model m = Z3_optimize_get_model(ctx, o);
+    Z3_model_inc_ref(ctx, m);
     term_t value = PL_new_term_ref();
     for (size_t i = n; ok && i > 0; i--) { // build the list from the end
       struct objective *obj = &objs[i - 1];
@@ -3168,7 +3251,7 @@ static foreign_t z3_optimize_foreign_locked(handle h, term_t handle_term, term_t
       if (obj->kind == OBJECTIVE_SOFT) {
         Z3_ast holds;
         ok = ok && Z3_model_eval(ctx, m, obj->formula, true, &holds)
-                && z3_ast_to_term_internal(ctx, holds, value);
+                && z3_ast_to_term_internal(ctx, keep_ast(holds), value);
       }
       else {
         Z3_ast bound = obj->kind == OBJECTIVE_MINIMIZE ? Z3_optimize_get_lower(ctx, o, obj->index)
@@ -3190,6 +3273,7 @@ static foreign_t z3_optimize_foreign_locked(handle h, term_t handle_term, term_t
         ok = PL_unify_blob(model, mr, sizeof(*mr), &z3_model_blob);
       }
     }
+    Z3_model_dec_ref(ctx, m);
   }
   else if (ok) {
     ok = PL_put_atom_chars(model, "none");
@@ -3846,15 +3930,15 @@ static bool fp_operation(Z3_context ctx, const char *name, size_t arity, Z3_ast 
   };
   if (arity == 1) {
     for (size_t i = 0; i < sizeof unaries / sizeof unaries[0]; i++)
-      if (strcmp(name, unaries[i].name) == 0) { *result = unaries[i].f(ctx, a[0]); return true; }
+      if (strcmp(name, unaries[i].name) == 0) { *result = keep_ast(unaries[i].f(ctx, a[0])); return true; }
   }
   else if (arity == 2) {
     for (size_t i = 0; i < sizeof binaries / sizeof binaries[0]; i++)
-      if (strcmp(name, binaries[i].name) == 0) { *result = binaries[i].f(ctx, a[0], a[1]); return true; }
+      if (strcmp(name, binaries[i].name) == 0) { *result = keep_ast(binaries[i].f(ctx, a[0], a[1])); return true; }
   }
   else if (arity == 3) {
     for (size_t i = 0; i < sizeof ternaries / sizeof ternaries[0]; i++)
-      if (strcmp(name, ternaries[i].name) == 0) { *result = ternaries[i].f(ctx, a[0], a[1], a[2]); return true; }
+      if (strcmp(name, ternaries[i].name) == 0) { *result = keep_ast(ternaries[i].f(ctx, a[0], a[1], a[2])); return true; }
   }
   else if (arity == 4 && strcmp(name, "fp_fma") == 0) { // (rm, x, y, z): x * y + z, rounded once
     *result = Z3_mk_fpa_fma(ctx, a[0], a[1], a[2], a[3]);
@@ -4999,7 +5083,7 @@ Z3_ast term_to_ast(const handle h, decl_map declaration_map, const term_t formul
         ERROR("Second argument to %s should be a bit vector\n", name_string);
         return NULL;
       }
-      return mk_with_bits(ctx, bits, arg);
+      return keep_ast(mk_with_bits(ctx, bits, arg));
     }
 
     if (strcmp(name_string, "extract") == 0) {
