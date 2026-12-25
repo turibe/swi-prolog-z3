@@ -23,7 +23,9 @@
               z3_eval/3,               % +Expression, +Completion, -Result  The same, with a completion flag
               z3_formula_status/2,     % +Formula, ?Status  Status Formula would have if pushed. Pushes nothing.
               z3_is_consistent/1,      % +Formula  Formula is consistent with the formulas pushed. Fails if l_undef.
+              z3_is_consistent/2,      % +Formula, ?Answer  The same, with Answer yes, no or unknown
               z3_is_implied/1,         % +Formula  Formula follows from the formulas pushed. Fails if l_undef.
+              z3_is_implied/2,         % +Formula, ?Answer  The same, with Answer yes, no or unknown
               z3_label/1,              % +Vars  Binds Vars to values from models, a new solution on backtracking
               z3_model/1,              % -Model  A model of the formulas pushed. Fails if status is l_false.
               z3_model_assocs/1,       % -Model  The same, with assoc maps (less readable)
@@ -811,8 +813,7 @@ z3_push_and_print(F) :- z3_push_and_print(F, l_true).
 %  new in Formula must keep the sort it has there: pushing it later with another one fails.
 %
 %  Unlike z3_is_consistent/1 and z3_is_implied/1, which fail in both cases, this tells a no from an
-%  undecided check. Formula is implied by the formulas pushed if the status of not(Formula) is
-%  `l_false`, and is not implied if it is `l_true`.
+%  undecided check. So do z3_is_consistent/2 and z3_is_implied/2, which answer yes, no or unknown.
 z3_formula_status(Formula, Status) :-
     check_status_arg(Status),
     (   undone_push_status(Formula, S)
@@ -825,6 +826,29 @@ z3_formula_status(Formula, Status) :-
 undone_push_status(Formula, Status) :-
     findall_undone(S, z3_push(Formula, S), [Status]),
     Status \== l_type_error.
+
+%! z3_is_consistent(+Formula, ?Answer) is det.
+%  Answer is `yes` if Formula is consistent with the formulas pushed so far, `no` if it is not, and
+%  `unknown` if Z3 cannot decide. Otherwise like z3_formula_status/2: it pushes nothing, raises a
+%  type_error if Formula is ill-typed, and fails if Answer is given and is not the one.
+z3_is_consistent(Formula, Answer) :-
+    status_answer(Formula, Formula, [l_true-yes, l_false-no, l_undef-unknown], Answer).
+
+%! z3_is_implied(+Formula, ?Answer) is det.
+%  Answer is `yes` if Formula is implied by the formulas pushed so far, `no` if it is not, and `unknown`
+%  if Z3 cannot decide. Otherwise like z3_is_consistent/2.
+z3_is_implied(Formula, Answer) :-
+    status_answer(not(Formula), Formula, [l_false-yes, l_true-no, l_undef-unknown], Answer).
+
+% Answer is the one that Answers, a list of Status-Answer pairs, gives for the status of pushing Pushed.
+% Formula is what the caller asked about, for the error.
+status_answer(Pushed, Formula, Answers, Answer) :-
+    must_be((var; oneof([yes, no, unknown])), Answer),
+    (   undone_push_status(Pushed, Status)
+    ->  memberchk(Status-A, Answers),
+        Answer = A
+    ;   type_error(well_typed_formula, Formula)
+    ).
 
 %! z3_is_consistent(+Formula) is semidet.
 %  Succeeds if Formula is known to be consistent with the formulas pushed so far (status `l_true`). Fails
@@ -970,6 +994,29 @@ test(formula_status, [forall(member(F-Expected, [(x > 5)-l_true, (x < 3)-l_false
                       true(Status == Expected)]) :-
     z3_push(x:int > 3),
     z3_formula_status(F, Status).
+
+test(is_implied_answer, [forall(member(F-Expected, [(x > 2)-yes, (x > 5)-no, (x < 3)-no])), true(Answer == Expected)]) :-
+    z3_push(x:int > 3),
+    z3_is_implied(F, Answer).
+
+test(is_consistent_answer, [forall(member(F-Expected, [(x > 2)-yes, (x > 5)-yes, (x < 3)-no])), true(Answer == Expected)]) :-
+    z3_push(x:int > 3),
+    z3_is_consistent(F, Answer).
+
+test(answer_given) :-
+    z3_push(x:int > 3),
+    z3_is_implied(x > 2, yes),
+    \+ z3_is_implied(x > 5, yes),
+    \+ z3_is_consistent(x > 5, unknown).
+
+test(answer_bad, error(type_error(_, maybe))) :-
+    z3_is_implied(x:int > 3, maybe).
+
+% The error has the formula as given, not its negation.
+test(answer_ill_typed, [forall(member(P, [z3_is_implied, z3_is_consistent])),
+                        error(type_error(well_typed_formula, x = true))]) :-
+    z3_push(x:int > 3),
+    call(P, x = true, _).
 
 test(formula_status_given) :-
     z3_push(x:int > 3),
@@ -1303,9 +1350,13 @@ test(formula_status_undef) :-
     pigeonhole_formula(F),
     z3_set_timeout(1),
     z3_formula_status(F, Undecided),
+    z3_is_consistent(F, Consistent),
+    z3_is_implied(not(F), Implied),
     z3_set_timeout(0),
     z3_formula_status(F, Decided),
     assertion(Undecided == l_undef),
+    assertion(Consistent == unknown),
+    assertion(Implied == unknown),
     assertion(Decided == l_false).
 
 :- end_tests(z3pl_timeout).

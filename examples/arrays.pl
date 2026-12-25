@@ -58,18 +58,16 @@ answer(find_array, A) :-
 
 answer(swap, Answer) :-
     z3_push(b:array(int, int) = store(store(a:array(int, int), 0, select(a, 1)), 1, select(a, 0))),
-    ( z3_is_implied(select(b, 0) = select(a, 1) and select(b, 1) = select(a, 0) and select(b, 2) = select(a, 2))
-    -> Answer = yes ; Answer = no ).
+    z3_is_implied(select(b, 0) = select(a, 1) and select(b, 1) = select(a, 0) and select(b, 2) = select(a, 2),
+                  Answer).
 
 % Arrays are equal when all their elements are, so array equations can say "the same memory".
 answer(commuting_stores, Answer) :-
-    ( z3_is_implied(store(store(m:array(int, int), 1, 5), 2, 6) = store(store(m, 2, 6), 1, 5))
-    -> Answer = yes ; Answer = no ).
+    z3_is_implied(store(store(m:array(int, int), 1, 5), 2, 6) = store(store(m, 2, 6), 1, 5), Answer).
 
 % The later store wins, so the order matters.
 answer(same_index_stores, Answer) :-
-    ( z3_is_implied(store(store(m:array(int, int), 1, 5), 1, 6) = store(store(m, 1, 6), 1, 5))
-    -> Answer = yes ; Answer = no ).
+    z3_is_implied(store(store(m:array(int, int), 1, 5), 1, 6) = store(store(m, 1, 6), 1, 5), Answer).
 
 answer(lookup_table, price(2) = P) :-
     z3_push(select(price:array(int, int), 1) + select(price, 2) = 30),

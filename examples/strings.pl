@@ -87,8 +87,8 @@ answer(unicode, N) :-
 
 % Lexicographic order compares character codes, so capital letters come before small ones.
 answer(order, [apple_before_banana-A, zebra_before_apple-B]) :-
-    ( z3_is_implied(str_lt("apple", "banana")) -> A = yes ; A = no ),
-    ( z3_is_implied(str_lt("Zebra", "apple")) -> B = yes ; B = no ).
+    z3_is_implied(str_lt("apple", "banana"), A),
+    z3_is_implied(str_lt("Zebra", "apple"), B).
 
 :- begin_tests(string_examples).
 

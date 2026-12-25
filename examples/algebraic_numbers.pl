@@ -66,7 +66,7 @@ answer(exact_check, Answer) :-
     answer(golden_ratio, Phi),
     z3_reset,
     z3_push(y:real = Phi),
-    ( z3_is_implied(y * y = y + 1.0) -> Answer = yes ; Answer = no ).
+    z3_is_implied(y * y = y + 1.0, Answer).
 
 % Floats are approximations: the float closest to the square root of 2 squares to slightly more
 % than 2, while the exact value Z3 gives squares to exactly 2 (see exact_check for the same idea).
