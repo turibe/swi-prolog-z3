@@ -8,7 +8,7 @@ functions, bit vectors, arithmetic (nonlinear too, with exact irrational values 
 logic and equality, pseudo-Boolean `atleast`/`atmost`, strings, arrays, quantifiers and IEEE floating
 point; unsat cores, explanations and relaxations, optimization, timeouts and interrupts; SMT-LIB2 import
 and export; algebraic datatypes; and Prolog variables in formulas, with `z3_label/1`. Still open:
-items 11 and 12, the leftovers listed under the items that are done, and items 13 to 27.
+items 11 and 12, the leftovers listed under the items that are done, and items 13 to 24, 26 and 27.
 
 ## Gaps in what is already there
 
@@ -256,21 +256,21 @@ Finding a constant with an exists-forall query works well for small widths: the 
 numbers, multiplier 43691, shift 17) takes about 10 s, so `examples/bit_tricks.pl` uses the small one.
 Nothing to fix; worth knowing when writing such queries, together with a timeout.
 
-### 25. A formula's status, without leaving it pushed (small)
+### 25. A formula's status, without leaving it pushed (done)
 
-`z3_push/1` fails both on a contradiction and on a type error, and `z3_is_implied/1` and
-`z3_is_consistent/1` also fail when Z3 cannot decide, so `( z3_is_implied(F) -> yes ; no )` can answer no
-to a question Z3 did not settle. Changing them would break documented behavior. Instead, a new predicate
-such as `z3_formula_status(+F, -Status)` could give `l_true`, `l_false` or `l_undef`, raise an error if F
-is ill-typed, and leave the solver as it was: `findall/3` around `z3_push/2`. `examples/sudoku.pl` and
-`examples/knights_knaves.pl` each have a copy of it, `formula_status/2`.
+There is now `z3_formula_status/2`; see the README. It gives `l_true`, `l_false` or `l_undef`, and raises
+an error if the formula is ill-typed, where `z3_is_implied/1` and `z3_is_consistent/1` just fail when the
+answer is no, when Z3 cannot decide, and for a type error. Not done: the older examples, such as
+`examples/arrays.pl` and `examples/strings.pl`, still use `( z3_is_implied(F) -> yes ; no )`, which answers
+no when Z3 cannot decide.
 
 ### 26. z3_explain/2 may not be minimal when Z3 cannot decide (documentation, or small)
 
 QuickXplain takes an undecided check for a consistent one, so after a timeout `z3_explain/2` (and
 `z3_minimal_core/2`) can keep formulas that are not needed, and nothing says so. The core is still
 inconsistent. The documentation should mention it; a variant could also report whether the core is known
-to be minimal. Until then, `minimal/1` in the same two examples checks the core again.
+to be minimal. Until then, `minimal/1` in `examples/sudoku.pl` and
+`examples/knights_knaves.pl` checks the core again.
 
 ### 27. Declaring the same enumeration twice (small)
 
@@ -285,4 +285,4 @@ With 6 and 10 done, the small items, 14 to 16, can be done at any time, and para
 (a leftover of 6) when needed; 11 when
 independent queries on shared declarations are needed; and 13 when SWI-Prolog's `undo/1` is fixed.
 Of the newer items, 18 is the most useful, and 20 to 23 are documentation that can go into the README
-together. 25 is the next most useful, as it would also simplify the examples.
+together.
