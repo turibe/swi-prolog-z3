@@ -260,9 +260,8 @@ Nothing to fix; worth knowing when writing such queries, together with a timeout
 
 There is now `z3_formula_status/2`; see the README. It gives `l_true`, `l_false` or `l_undef`, and raises
 an error if the formula is ill-typed, where `z3_is_implied/1` and `z3_is_consistent/1` just fail when the
-answer is no, when Z3 cannot decide, and for a type error. Not done: the older examples, such as
-`examples/arrays.pl` and `examples/strings.pl`, still use `( z3_is_implied(F) -> yes ; no )`, which answers
-no when Z3 cannot decide.
+answer is no, when Z3 cannot decide, and for a type error. The examples use it to answer
+`unknown` instead of no.
 
 ### 26. z3_explain/2 may not be minimal when Z3 cannot decide (documentation, or small)
 

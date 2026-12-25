@@ -70,7 +70,7 @@ question(square_root,
 answer(point_three, sum(Sum)-equal_to_point_three(Equal)) :-
     z3_push(s:float64 = fp_add(rne, fp_value(0.1, float64), fp_value(0.2, float64))),
     values([s], [fp_value(Sum, float64)]),
-    ( z3_is_implied(fp_eq(s, fp_value(0.3, float64))) -> Equal = yes ; Equal = no ).
+    implied(fp_eq(s, fp_value(0.3, float64)), Equal).
 
 % NaN, the result of 0/0 or sqrt(-1), is the only value that is not equal to itself.
 answer(not_equal_to_itself, X) :-
@@ -131,14 +131,20 @@ answer(square_root, counterexample(x = X)-square(Square)) :-
 finite_numbers(Vars) :-
     maplist([V]>>z3_push(not(fp_is_nan(V)) and not(fp_is_infinite(V))), Vars).
 
-% Answer is safe if Term is never infinite for finite float16 numbers a and b, and unsafe if not.
+% Answer is safe if Term is never infinite for finite float16 numbers a and b, unsafe if it can be, and
+% unknown if Z3 cannot decide.
 never_infinite(Term, Answer) :-
-    (   z3_is_implied(implies(not(fp_is_nan(a:float16)) and not(fp_is_infinite(a))
-                              and not(fp_is_nan(b:float16)) and not(fp_is_infinite(b)),
-                              not(fp_is_infinite(Term))))
-    ->  Answer = safe
-    ;   Answer = unsafe
-    ).
+    implied(implies(not(fp_is_nan(a:float16)) and not(fp_is_infinite(a))
+                    and not(fp_is_nan(b:float16)) and not(fp_is_infinite(b)),
+                    not(fp_is_infinite(Term))),
+            Implied),
+    memberchk(Implied-Answer, [yes-safe, no-unsafe, unknown-unknown]).
+
+% Answer is yes if Formula follows from the formulas pushed, no if it does not, and unknown if Z3 cannot
+% decide, as after a timeout. (z3_is_implied/1 would fail in both of the last two cases.)
+implied(Formula, Answer) :-
+    z3_formula_status(not(Formula), Status),
+    memberchk(Status-Answer, [l_false-yes, l_true-no, l_undef-unknown]).
 
 :- begin_tests(floating_point_examples).
 
@@ -176,6 +182,13 @@ test(midpoint_overflow) :-
 test(midpoint_fixes) :-
     example(midpoint_fixes, Answer),
     assertion(Answer == [a_plus_half_difference-unsafe, half_plus_half-safe]).
+
+% With a timeout too short to decide, an answer may be unknown, but not wrong.
+test(midpoint_fixes_timeout, [cleanup(z3_set_timeout(0))]) :-
+    z3_set_timeout(1),
+    example(midpoint_fixes, [a_plus_half_difference-First, half_plus_half-Second]),
+    assertion(memberchk(First, [unsafe, unknown])),
+    assertion(memberchk(Second, [safe, unknown])).
 
 test(square_root) :-
     example(square_root, counterexample(x = fp_value(X, float16))-square(Square)),

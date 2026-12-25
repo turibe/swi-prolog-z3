@@ -14,7 +14,7 @@
 %% it looks for a contradiction, instantiating the quantifiers with the terms in the problem. It is
 %% much weaker at showing that quantified facts are consistent, since that means finding a model
 %% that works for every value, often infinitely many. So the examples ask "does A imply B?" in one
-%% call, as z3_is_implied(implies(A, B)), rather than pushing A and then asking about B: pushing A
+%% call, as implies(A, B), rather than pushing A and then asking about B: pushing A
 %% alone makes Z3 check A's consistency, which it may not be able to decide. A timeout keeps such
 %% checks from running for too long; one example shows what happens then.
 
@@ -80,13 +80,13 @@ question(fixed_point,
 answer(syllogism, Answer) :-
     z3_push(forall([x:person], implies(man(x), mortal(x)))),
     z3_push(man(socrates:person)),
-    yes_no(z3_is_implied(mortal(socrates)), Answer).
+    implied(mortal(socrates), Answer).
 
 % A property of a function, used for a conclusion: Z3 instantiates the axiom with x = 1, y = 3.
 % (Asked as one implication; see the note at the top.)
 answer(monotone, Answer) :-
     Increasing = forall([x, y], implies(x < y, f(x) < f(y))),
-    yes_no(z3_is_implied(implies(Increasing, f(1) < f(3))), Answer).
+    implied(implies(Increasing, f(1) < f(3)), Answer).
 
 % Defining a function by an axiom, then computing with it. This axiom is one Z3 handles directly,
 % so it can be pushed, and a model gives the value.
@@ -97,18 +97,18 @@ answer(definition, double(21) = Value) :-
 
 % exists: no integer has square 2, but some real does.
 answer(square_roots, [integer-Integer, real-Real]) :-
-    yes_no(z3_is_consistent(exists([x:int], x * x = 2)), Integer),
-    yes_no(z3_is_consistent(exists([x:real], x * x = 2.0)), Real).
+    consistent(exists([x:int], x * x = 2), Integer),
+    consistent(exists([x:real], x * x = 2.0), Real).
 
 % Quantifying over array indices: sortedness, stated once for all indices, gives a[3] >= a[0].
 answer(sorted_array, Answer) :-
     Sorted = forall([i], implies(0 =< i and i < 3, select(a:array(int, int), i) =< select(a, i + 1))),
-    yes_no(z3_is_implied(implies(Sorted and select(a, 0) = 10, select(a, 3) >= 10)), Answer).
+    implied(implies(Sorted and select(a, 0) = 10, select(a, 3) >= 10), Answer).
 
 % Like induction, but only up to 5: Z3 instantiates the rule with x = 0, 1, 2, 3, 4.
 answer(induction, Answer) :-
     Step = forall([x:int], implies(p(x), p(x + 1))),
-    yes_no(z3_is_implied(implies(Step and p(0), p(5))), Answer).
+    implied(implies(Step and p(0), p(5)), Answer).
 
 % Explaining an inconsistency: z3_unsat_core/2 picks out the formulas that conflict:
 % f(f(0)) = f(1) = 2, not 0. g(3) = 4 has nothing to do with it.
@@ -132,7 +132,16 @@ answer(fixed_point, Answer) :-
     ;   Answer = no
     ).
 
-yes_no(Goal, Answer) :- ( call(Goal) -> Answer = yes ; Answer = no ).
+% Answer is yes if Formula follows from the formulas pushed, no if it does not, and unknown if Z3 cannot
+% decide, as after a timeout. (z3_is_implied/1 would fail in both of the last two cases.)
+implied(Formula, Answer) :-
+    z3_formula_status(not(Formula), Status),
+    memberchk(Status-Answer, [l_false-yes, l_true-no, l_undef-unknown]).
+
+% The same, for whether Formula is consistent with the formulas pushed.
+consistent(Formula, Answer) :-
+    z3_formula_status(Formula, Status),
+    memberchk(Status-Answer, [l_true-yes, l_false-no, l_undef-unknown]).
 
 % ------------------------------------------------------------------------------------------------
 
