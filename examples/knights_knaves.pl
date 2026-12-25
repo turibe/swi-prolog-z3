@@ -86,12 +86,6 @@ push_consistent(Formula) :-
     ;   type_error(well_typed_formula, Formula)
     ).
 
-% Without any one of the formulas in Core, the rest are consistent. z3_explain/2 can keep formulas that
-% are not needed when Z3 cannot decide, as after a timeout; then this fails.
-minimal(Core) :-
-    forall(select(_, Core, Rest),
-           ( All =.. [and, true | Rest], z3_formula_status(All, l_true) )).
-
 %! solve(+People, +Statements, -Kinds) is det.
 %  Kinds lists Person-Kind for each of People, with Kind knight, knave, or either when the statements
 %  allow both. Kinds is impossible when no assignment of kinds fits the statements. When Z3 cannot
@@ -180,7 +174,7 @@ answer(Name, Kinds) :-
 answer(paradox, Conflicting) :-
     puzzle(paradox, _, Statements),
     maplist(statement_formula, Statements, Formulas),
-    (   z3_explain(Formulas, Core), minimal(Core)
+    (   z3_explain(Formulas, Core, yes)     % yes: known to be minimal
     ->  findall(S, ( member(S, Statements), statement_formula(S, F), memberchk(F, Core) ),
                 Conflicting)
     ;   Conflicting = unknown

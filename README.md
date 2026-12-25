@@ -172,6 +172,26 @@ One can also use `z3_push/1`, which fails if status is `l_false` or `l_type_erro
 Z3 does not undo declarations within a query, so a symbol keeps its sort until the end of the query, even if
 the formula that introduced it is undone: using it with another sort gives `l_type_error`.
 
+Two things to know when pushing several formulas:
+
+  - A push is undone on backtracking, like a Prolog binding, so `forall(member(F, Fs), z3_push(F))`, or any
+    failure-driven loop, leaves nothing pushed, silently. Use `maplist(z3_push, Fs)`, or push one conjunction,
+    which Z3 also checks only once.
+  - Enumerating solutions by ruling out each one ends with a push that is inconsistent, where `z3_push/1`
+    fails, and the loop with it. Use `z3_push/2`, and stop when the status is not `l_true`:
+
+```prolog
+% Vs is the values of the integer x, in some order.
+values(Vs) :- z3_eval(x, true, V), !, Vs = [V|Rest], z3_push(x <> V, Status),
+              ( Status == l_true -> values(Rest) ; Rest = [] ).
+
+?- z3_push(x:int > 0 and x < 4), values(Vs).
+Vs = [1, 2, 3].
+```
+
+    For Prolog variables in formulas, `z3_label/1` does this, on backtracking. `count_solutions/3` in
+    [examples/sudoku.pl](examples/sudoku.pl) is a larger example.
+
 - `z3_is_consistent(+Formula)`: Tests whether `Formula` is consistent with what has been pushed so far.
 
 ```prolog
@@ -328,6 +348,11 @@ Declaring one again with the same values does nothing; with other values, it rai
 The associated declarations can be listed with `z3_enum_declarations`.
 To clear them, we must reset the entire Z3 context,
 with `z3_reset_context` (low-level), `z3_reset` (for `z3.pl`), or `reset` (for `stateful_repl.pl`).
+
+For problems over a small set of values, such as Sudoku, an enumeration (or a small bit vector) can be much
+faster than integers with bounds: Z3 takes 20 seconds or more to find a 9x9 Latin square with integers from 1
+to 9, and a few hundredths of a second with an enumeration. [examples/smt2](examples/smt2) has both, to time.
+Since every push runs a check, it also helps to push a problem's data (the clues) before its general rules.
 
 ### Algebraic datatypes
 
@@ -606,6 +631,11 @@ constants or functions (with the arities shown, where they matter).
     `bvsub_no_underflow/3`, `bvmul_no_overflow/3`, `bvmul_no_underflow/2`, `bvneg_no_overflow/1`,
     `bvsdiv_no_overflow/2` (in the three-argument forms, the last argument says whether the check is signed).
 
+  Formulas that mix integers and bit vectors, with `bv2int` or with `int2bv` of an expression, can be very
+  slow for Z3. Stay within bit vectors where possible, using wider ones for values that could overflow:
+  `average` in [examples/bit_tricks.pl](examples/bit_tricks.pl) is proved in hundredths of a second with
+  64-bit vectors, while the same property stated with `bv2int` did not finish in a minute.
+
 Two places know these names: `type_inference.pl`, which types formulas for `z3.pl`, and the conversion in
 `z3_swi_foreign.c`. A name added to one should be added to the other.
 
@@ -638,6 +668,11 @@ numeric type yet, so a later `a = 1` is a type error), which `z3_push` reports b
 conflict. `z3_explain` and `z3_relax` type all the formulas together first. `z3_minimal_core(Formulas,
 Core)` is `z3_unsat_core` followed by `z3_explain`. With quantifiers, their consistency checks of
 subsets may each take until the timeout, while `z3_unsat_core/2` stays fast.
+
+  When Z3 cannot decide such a check, they take the subset to be consistent, so `Core` can have formulas
+that are not needed (it is still inconsistent), and `Kept` may be inconsistent without Z3 knowing.
+`z3_explain(Formulas, Core, Minimal)` also gives `Minimal`: `yes` if `Core` is known to be minimal, and
+`unknown` if not.
 
 [examples/explanations.pl](examples/explanations.pl) has worked examples: scheduling a meeting and
 configuring a car within a budget, explained, relaxed and optimized, and a quick unsat core. Run it with
