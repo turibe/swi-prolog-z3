@@ -1236,6 +1236,16 @@ test(isint) :-
     \+ z3_push(is_int(2)), %% should give type error
     z3_push(is_int(2), l_type_error).
 
+test(bv_widths) :-
+    z3_push(x:bv(8) = int2bv(8, 200) and y:bv(8) = int2bv(8, 100)),
+    z3_is_implied(bvadd(x, y) = int2bv(8, 44)),                                        % wraps around
+    z3_is_implied(bvadd(zero_extend(1, x), zero_extend(1, y)) = int2bv(9, 300)),       % does not
+    z3_is_implied(bv2int(sign_extend(8, x), true) = -56),
+    z3_is_implied(concat(extract(7, 4, x), extract(3, 0, x)) = x),
+    z3_is_implied(rotate_right(3, rotate_left(3, x)) = x),
+    z3_push(z:bv(16) = concat(x, y), l_true),
+    z3_push(zero_extend(8, x) = x, l_type_error).
+
 test(ite_implies) :-
     z3_push(ite(x,y=1,y=2)),
     z3_push(not(x)),

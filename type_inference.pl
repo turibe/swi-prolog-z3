@@ -52,6 +52,7 @@ declared(const_array).
 declared(forall).
 declared(exists).
 declared(F) :- fp_special(F).
+declared(F) :- bv_special(F).
 declared(F) :- rounding_mode(F).
 
 %! signature(?Functor, ?ArgTypes, ?Result) is nondet.
@@ -252,6 +253,16 @@ fp_special(fp_to_sbv).
 fp_special(fp_to_ubv).
 fp_special(fp_to_ieee_bv).
 
+% Bit-vector terms typed by rules in typecheck/4, since their widths depend on their arguments' widths or
+% values.
+bv_special(int2bv).
+bv_special(zero_extend).
+bv_special(sign_extend).
+bv_special(rotate_left).
+bv_special(rotate_right).
+bv_special(extract).
+bv_special(concat).
+
 %! canonical_sort(+Sort, -Canonical) is det.
 %  Canonical is Sort with each IEEE format name replaced by its fp(Ebits, Sbits) form, so that
 %  float32 and fp(8, 24) are the same sort. float and double are errors: they once meant real.
@@ -371,6 +382,33 @@ typecheck(T, bv(N), Envin, Envout) :- functor(T, int2bv, _), !,
                              T = int2bv(N, I),
                              integer(N), N > 0,
                              typecheck(I, int, Envin, Envout).   % any integer expression, not just a literal
+% zero_extend(N, X), sign_extend(N, X): X with N more bits. The width of X must be known by now, here or
+% from the width of the result; so must all but one of the widths in concat, and that of X in extract.
+typecheck(T, Type, Envin, Envout) :- compound(T), compound_name_arguments(T, F, [N, X]),
+                                     memberchk(F, [zero_extend, sign_extend]), !,
+                                     integer(N), N >= 0,
+                                     Type = bv(Width),
+                                     typecheck(X, bv(XWidth), Envin, Envout),
+                                     widths_sum([N, XWidth], Width).
+% rotate_left(N, X), rotate_right(N, X), by a fixed number of bits.
+typecheck(T, Type, Envin, Envout) :- compound(T), compound_name_arguments(T, F, [N, X]),
+                                     memberchk(F, [rotate_left, rotate_right]), !,
+                                     integer(N), N >= 0,
+                                     Type = bv(_),
+                                     typecheck(X, Type, Envin, Envout).
+% extract(High, Low, X): bits High down to Low of X, both included; bit 0 is the least significant.
+typecheck(extract(High, Low, X), Type, Envin, Envout) :- !,
+                                     integer(High), integer(Low), High >= Low, Low >= 0,
+                                     Width is High - Low + 1,
+                                     Type = bv(Width),
+                                     typecheck(X, bv(XWidth), Envin, Envout),
+                                     integer(XWidth), High < XWidth.
+% concat(X, Y, ...): the bits of all the arguments, those of the first one highest.
+typecheck(T, Type, Envin, Envout) :- compound(T), compound_name_arguments(T, concat, Args), !,
+                                     Args = [_, _|_],
+                                     Type = bv(Width),
+                                     concat_args(Args, Widths, Envin, Envout),
+                                     widths_sum(Widths, Width).
 typecheck(T, Type, Envin, Envout) :- functor(T, mk_numeral, N), !,
                                      N = 2,
                                      T = mk_numeral(String, Type),
@@ -453,6 +491,22 @@ typecheck(T, Type, Envin, Envout) :-
     Type = Result,
     check_signature(Subterms, ArgTypes, Envin, Envout).
                              
+
+concat_args([], [], E, E).
+concat_args([X|Xs], [W|Ws], Ein, Eout) :-
+    typecheck(X, bv(W), Ein, E1),
+    concat_args(Xs, Ws, E1, Eout).
+
+% Width is the sum of Widths; at most one of them all can be unknown, and is then computed. Fails if a
+% computed width is not positive.
+widths_sum(Widths, Width) :-
+    partition(integer, Widths, Known, Unknown),
+    sum_list(Known, Sum),
+    (   Unknown = [W]
+    ->  integer(Width), W is Width - Sum, W > 0
+    ;   Unknown == [],
+        Width = Sum
+    ).
 
 comparison_operator(F) :- member(F, [<, >, =<, >=, geq, leq]).
 
@@ -698,6 +752,14 @@ typing("a string", string, []).
 typing(bvadd(x:bv(8), y), bv(8), [y/0-bv(8)]).
 typing(bvsub_no_underflow(x:bv(8), y, s), bool, [y/0-bv(8), s/0-bool]).
 typing(bv2int(x:bv(8), true), int, [x/0-bv(8)]).
+typing(zero_extend(8, x:bv(8)), bv(16), [x/0-bv(8)]).
+typing(sign_extend(0, x:bv(8)), bv(8), [x/0-bv(8)]).
+typing(y:bv(16) = zero_extend(4, x), bool, [x/0-bv(12), y/0-bv(16)]).    % the width of x is computed
+typing(rotate_left(3, x:bv(8)), bv(8), [x/0-bv(8)]).
+typing(bvadd(x:bv(8), rotate_right(3, y)), bv(8), [x/0-bv(8), y/0-bv(8)]).
+typing(extract(7, 4, x:bv(8)), bv(4), [x/0-bv(8)]).
+typing(concat(x:bv(8), y:bv(4), z:bv(1)), bv(13), [x/0-bv(8), y/0-bv(4), z/0-bv(1)]).
+typing(y:bv(16) = concat(x, z:bv(4)), bool, [x/0-bv(12), y/0-bv(16), z/0-bv(4)]).
 typing(str_concat("a", s, t), string, [s/0-string, t/0-string]).
 typing(str_len(s), int, [s/0-string]).
 typing(str_substr(s, i, 2), string, [s/0-string, i/0-int]).
@@ -741,6 +803,18 @@ ill_typed(ite(c, a:int, b:bool)).          % branches of different types
 ill_typed(ite(1, a, b)).                    % condition not boolean
 ill_typed(mod(a:real, 2)).                  % mod and rem are integer-only
 ill_typed(bvadd(x:bv(8), y:bv(16))).        % different widths
+ill_typed(zero_extend(-1, x:bv(8))).
+ill_typed(zero_extend(n, x:bv(8))).         % the number of bits is not a formula
+ill_typed(zero_extend(8, x)).               % width of x unknown
+ill_typed(y:bv(8) = zero_extend(8, x)).     % x would have no bits
+ill_typed(y:bv(8) = sign_extend(8, x:bv(8))).
+ill_typed(rotate_left(1.0, x:bv(8))).
+ill_typed(rotate_left(1, x:int)).
+ill_typed(extract(8, 0, x:bv(8))).          % no bit 8
+ill_typed(extract(0, 1, x:bv(8))).
+ill_typed(extract(1, x:bv(8))).
+ill_typed(concat(x:bv(8))).
+ill_typed(concat(x:bv(8), y)).
 ill_typed(bv_numeral([1, x])).              % a bit that is not a bit
 ill_typed(bv_numeral([])).                  % no bits
 ill_typed(not(_)).                          % unbound subterms are errors, see below

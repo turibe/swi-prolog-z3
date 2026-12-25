@@ -8,7 +8,7 @@ functions, bit vectors, arithmetic (nonlinear too, with exact irrational values 
 logic and equality, pseudo-Boolean `atleast`/`atmost`, strings, arrays, quantifiers and IEEE floating
 point; unsat cores, explanations and relaxations, optimization, timeouts and interrupts; SMT-LIB2 import
 and export; algebraic datatypes; and Prolog variables in formulas, with `z3_label/1`. Still open:
-items 11 and 12, the leftovers listed under the items that are done, and items 13 to 24, 26 and 27.
+items 11 and 12, the leftovers listed under the items that are done, and items 13 to 17, 19 and 24.
 
 ## Gaps in what is already there
 
@@ -195,15 +195,12 @@ not known yet.
 
 ## Found while writing the Sudoku, knights-and-knaves and bit tricks examples
 
-### 18. More bit-vector operations (small)
+### 18. More bit-vector operations (done)
 
-There is no `zero_extend`, `sign_extend`, `extract`, `concat` (of bit vectors) or `rotate_left` /
-`rotate_right`. Without them, a formula cannot widen a word to check for overflow, or take bits out of
-it. `examples/bit_tricks.pl` gets around this for the overflow-free average by using 64-bit values
-below 2^32, so that `x + y` is exact; with `zero_extend`, it could compare 32-bit values with their
-33-bit sum directly. These take their widths as parameters (`Z3_mk_zero_ext(ctx, i, t)`,
-`Z3_mk_extract(ctx, high, low, t)`), so, like `int2bv/2`, they need a case in `z3_swi_foreign.c` as
-well as signatures in `type_inference.pl` (see Reserved names in the README).
+`zero_extend(N, X)`, `sign_extend(N, X)`, `extract(High, Low, X)`, `concat(X, Y, ...)`, `rotate_left(N, X)`
+and `rotate_right(N, X)` work in formulas and in what is read back. Leftover: the widths are computed as
+the formula is typed, from left to right, so a width that is only given later is a type error, as in
+`zero_extend(8, x) = y and x:bv(8) = z`.
 
 ### 19. Plain numbers in bit-vector formulas (small, design)
 
@@ -279,4 +276,4 @@ raises a `permission_error` for other values, as `z3_declare_datatype/2` does. I
 With 6 and 10 done, the small items, 14 to 16, can be done at any time, and parametric datatypes
 (a leftover of 6) when needed; 11 when
 independent queries on shared declarations are needed; and 13 when SWI-Prolog's `undo/1` is fixed.
-Of the newer items, 18 is the most useful.
+Of the newer items, 19 is the most useful.
