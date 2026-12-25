@@ -87,14 +87,8 @@ answer(unicode, N) :-
 
 % Lexicographic order compares character codes, so capital letters come before small ones.
 answer(order, [apple_before_banana-A, zebra_before_apple-B]) :-
-    implied(str_lt("apple", "banana"), A),
-    implied(str_lt("Zebra", "apple"), B).
-
-% Answer is yes if Formula follows from the formulas pushed, no if it does not, and unknown if Z3 cannot
-% decide, as after a timeout. (z3_is_implied/1 would fail in both of the last two cases.)
-implied(Formula, Answer) :-
-    z3_formula_status(not(Formula), Status),
-    memberchk(Status-Answer, [l_false-yes, l_true-no, l_undef-unknown]).
+    z3_is_implied(str_lt("apple", "banana"), A),
+    z3_is_implied(str_lt("Zebra", "apple"), B).
 
 :- begin_tests(string_examples).
 

@@ -54,17 +54,6 @@ declare_datatypes :-
     z3_declare_datatypes([expr-[num(val:int), plus(a:expr, b:expr), block(body:stmt)],
                           stmt-[skip, seq(first:stmt, rest:stmt), print(e:expr)]]).
 
-% Answer is yes if Formula follows from the formulas pushed, no if it does not, and unknown if Z3 cannot
-% decide, as after a timeout. (z3_is_implied/1 would fail in both of the last two cases.)
-implied(Formula, Answer) :-
-    z3_formula_status(not(Formula), Status),
-    memberchk(Status-Answer, [l_false-yes, l_true-no, l_undef-unknown]).
-
-% The same, for whether Formula is consistent with the formulas pushed.
-consistent(Formula, Answer) :-
-    z3_formula_status(Formula, Status),
-    memberchk(Status-Answer, [l_true-yes, l_false-no, l_undef-unknown]).
-
 question(increasing_list,
          "Find a list of three positive integers, increasing, that add up to 6.").
 question(injective,
@@ -89,12 +78,12 @@ answer(increasing_list, L) :-
     once(z3_label([L])).
 
 answer(injective, Answer) :-
-    implied(implies(cons(a:int, s:list) = cons(b:int, t:list), a = b and s = t), Answer).
+    z3_is_implied(implies(cons(a:int, s:list) = cons(b:int, t:list), a = b and s = t), Answer).
 
 % Datatype values are finite terms, so Z3 does an occurs check, as Prolog unification would.
 answer(no_cycles, [own_tail-Tail, own_left_subtree-Left]) :-
-    consistent(is_cons(l:list) and tail(l) = l, Tail),
-    consistent(is_node(t:tree) and left(t) = t, Left).
+    z3_is_consistent(is_cons(l:list) and tail(l) = l, Tail),
+    z3_is_consistent(is_node(t:tree) and left(t) = t, Left).
 
 answer(tree_shape, T) :-
     z3_push(T = node(L, V, R)),
@@ -105,7 +94,7 @@ answer(tree_shape, T) :-
 answer(rectangle, Inside) :-
     z3_push(p:point = point(1.0, 2.0)),
     z3_push(lo:point = point(0.0, 0.0) and hi:point = point(3.0, 3.0)),
-    implied(x(lo) =< x(p) and x(p) =< x(hi) and y(lo) =< y(p) and y(p) =< y(hi), Inside).
+    z3_is_implied(x(lo) =< x(p) and x(p) =< x(hi) and y(lo) =< y(p) and y(p) =< y(hi), Inside).
 
 answer(safe_division, [d0-R0, d2-R2]) :-
     division(0, R0),
@@ -123,7 +112,7 @@ answer(smtlib2, head_is_5-Answer) :-
     z3_smtlib2(S),
     z3_reset,
     z3_push_smtlib2(S),
-    implied(head(l) = 5, Answer).
+    z3_is_implied(head(l) = 5, Answer).
 
 % Each division in its own findall/3, which undoes its pushes.
 division(D, R) :-

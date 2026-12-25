@@ -258,10 +258,10 @@ Nothing to fix; worth knowing when writing such queries, together with a timeout
 
 ### 25. A formula's status, without leaving it pushed (done)
 
-There is now `z3_formula_status/2`; see the README. It gives `l_true`, `l_false` or `l_undef`, and raises
-an error if the formula is ill-typed, where `z3_is_implied/1` and `z3_is_consistent/1` just fail when the
-answer is no, when Z3 cannot decide, and for a type error. The examples use it to answer
-`unknown` instead of no.
+There is now `z3_formula_status/2`, which gives `l_true`, `l_false` or `l_undef`, and `z3_is_implied/2` and
+`z3_is_consistent/2`, which answer `yes`, `no` or `unknown`; see the README. They raise an error if the
+formula is ill-typed, where `z3_is_implied/1` and `z3_is_consistent/1` just fail when the answer is no, when
+Z3 cannot decide, and for a type error. The examples use them.
 
 ### 26. z3_explain/2 may not be minimal when Z3 cannot decide (documentation, or small)
 

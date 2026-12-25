@@ -192,12 +192,7 @@ answer(paradox, Conflicting) :-
 % yes exactly when left is true, for either kind of guard.
 answer(road, Answer) :-
     Yes = (guard:bool <=> (guard <=> left:bool)),
-    z3_formula_status(not(Yes <=> left), Status),
-    road_answer(Status, Answer).
-
-road_answer(l_false, yes).
-road_answer(l_true, no).
-road_answer(l_undef, unknown).
+    z3_is_implied(Yes <=> left, Answer).
 
 % ------------------------------------------------------------------------------------------------
 

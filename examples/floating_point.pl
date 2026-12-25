@@ -70,7 +70,7 @@ question(square_root,
 answer(point_three, sum(Sum)-equal_to_point_three(Equal)) :-
     z3_push(s:float64 = fp_add(rne, fp_value(0.1, float64), fp_value(0.2, float64))),
     values([s], [fp_value(Sum, float64)]),
-    implied(fp_eq(s, fp_value(0.3, float64)), Equal).
+    z3_is_implied(fp_eq(s, fp_value(0.3, float64)), Equal).
 
 % NaN, the result of 0/0 or sqrt(-1), is the only value that is not equal to itself.
 answer(not_equal_to_itself, X) :-
@@ -134,17 +134,11 @@ finite_numbers(Vars) :-
 % Answer is safe if Term is never infinite for finite float16 numbers a and b, unsafe if it can be, and
 % unknown if Z3 cannot decide.
 never_infinite(Term, Answer) :-
-    implied(implies(not(fp_is_nan(a:float16)) and not(fp_is_infinite(a))
-                    and not(fp_is_nan(b:float16)) and not(fp_is_infinite(b)),
-                    not(fp_is_infinite(Term))),
-            Implied),
+    z3_is_implied(implies(not(fp_is_nan(a:float16)) and not(fp_is_infinite(a))
+                          and not(fp_is_nan(b:float16)) and not(fp_is_infinite(b)),
+                          not(fp_is_infinite(Term))),
+                  Implied),
     memberchk(Implied-Answer, [yes-safe, no-unsafe, unknown-unknown]).
-
-% Answer is yes if Formula follows from the formulas pushed, no if it does not, and unknown if Z3 cannot
-% decide, as after a timeout. (z3_is_implied/1 would fail in both of the last two cases.)
-implied(Formula, Answer) :-
-    z3_formula_status(not(Formula), Status),
-    memberchk(Status-Answer, [l_false-yes, l_true-no, l_undef-unknown]).
 
 :- begin_tests(floating_point_examples).
 

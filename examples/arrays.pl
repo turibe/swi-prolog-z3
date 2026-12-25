@@ -58,16 +58,16 @@ answer(find_array, A) :-
 
 answer(swap, Answer) :-
     z3_push(b:array(int, int) = store(store(a:array(int, int), 0, select(a, 1)), 1, select(a, 0))),
-    implied(select(b, 0) = select(a, 1) and select(b, 1) = select(a, 0) and select(b, 2) = select(a, 2),
-            Answer).
+    z3_is_implied(select(b, 0) = select(a, 1) and select(b, 1) = select(a, 0) and select(b, 2) = select(a, 2),
+                  Answer).
 
 % Arrays are equal when all their elements are, so array equations can say "the same memory".
 answer(commuting_stores, Answer) :-
-    implied(store(store(m:array(int, int), 1, 5), 2, 6) = store(store(m, 2, 6), 1, 5), Answer).
+    z3_is_implied(store(store(m:array(int, int), 1, 5), 2, 6) = store(store(m, 2, 6), 1, 5), Answer).
 
 % The later store wins, so the order matters.
 answer(same_index_stores, Answer) :-
-    implied(store(store(m:array(int, int), 1, 5), 1, 6) = store(store(m, 1, 6), 1, 5), Answer).
+    z3_is_implied(store(store(m:array(int, int), 1, 5), 1, 6) = store(store(m, 1, 6), 1, 5), Answer).
 
 answer(lookup_table, price(2) = P) :-
     z3_push(select(price:array(int, int), 1) + select(price, 2) = 30),
@@ -83,12 +83,6 @@ answer(matrix, G) :-
     z3_push(select(select(g, 1), 0) = 0),
     z3_model(M),
     memberchk(g = G, M.constants).
-
-% Answer is yes if Formula follows from the formulas pushed, no if it does not, and unknown if Z3 cannot
-% decide, as after a timeout. (z3_is_implied/1 would fail in both of the last two cases.)
-implied(Formula, Answer) :-
-    z3_formula_status(not(Formula), Status),
-    memberchk(Status-Answer, [l_false-yes, l_true-no, l_undef-unknown]).
 
 :- begin_tests(array_examples).
 
