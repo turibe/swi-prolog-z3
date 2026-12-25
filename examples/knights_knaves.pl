@@ -91,15 +91,11 @@ push_consistent(Formula) :-
     push_checked(Formula, Status),
     Status \== l_false.
 
-% The status Formula would have; findall/3 undoes the push.
-formula_status(Formula, Status) :-
-    findall(S, push_checked(Formula, S), [Status]).
-
 % Without any one of the formulas in Core, the rest are consistent. z3_explain/2 can keep formulas that
 % are not needed when Z3 cannot decide, as after a timeout; then this fails.
 minimal(Core) :-
     forall(select(_, Core, Rest),
-           ( All =.. [and, true | Rest], formula_status(All, l_true) )).
+           ( All =.. [and, true | Rest], z3_formula_status(All, l_true) )).
 
 %! solve(+People, +Statements, -Kinds) is det.
 %  Kinds lists Person-Kind for each of People, with Kind knight, knave, or either when the statements
@@ -124,10 +120,10 @@ kinds(l_false, _, impossible).
 kinds(l_undef, _, unknown).
 
 kind(P, P-Kind) :-
-    formula_status(not(P:bool), IfKnave),
+    z3_formula_status(not(P:bool), IfKnave),
     (   IfKnave == l_false
     ->  Kind = knight
-    ;   formula_status(P:bool, IfKnight),
+    ;   z3_formula_status(P:bool, IfKnight),
         (   IfKnight == l_false
         ->  Kind = knave
         ;   IfKnave == l_true, IfKnight == l_true
@@ -201,7 +197,7 @@ answer(paradox, Conflicting) :-
 % yes exactly when left is true, for either kind of guard.
 answer(road, Answer) :-
     Yes = (guard:bool <=> (guard <=> left:bool)),
-    formula_status(not(Yes <=> left), Status),
+    z3_formula_status(not(Yes <=> left), Status),
     road_answer(Status, Answer).
 
 road_answer(l_false, yes).

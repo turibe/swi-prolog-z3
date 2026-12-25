@@ -112,15 +112,11 @@ push_consistent(Formula) :-
     push_checked(Formula, Status),
     Status \== l_false.
 
-% The status Formula would have; findall/3 undoes the push.
-formula_status(Formula, Status) :-
-    findall(S, push_checked(Formula, S), [Status]).
-
 % Without any one of the formulas in Core, the rest are consistent. z3_explain/2 can keep formulas that
 % are not needed when Z3 cannot decide, as after a timeout; then this fails.
 minimal(Core) :-
     forall(select(_, Core, Rest),
-           ( All =.. [and, true | Rest], formula_status(All, l_true) )).
+           ( All =.. [and, true | Rest], z3_formula_status(All, l_true) )).
 
 % Each row, column and box is a group of nine cells that must all differ.
 group(row(R), Cells) :- index(R), findall(Cell, ( index(C), cell(R, C, Cell) ), Cells).
@@ -436,7 +432,7 @@ minimal_conflict(Conflicting) :-
     declare_digits,
     push_rules,
     All =.. [and, true | Clues],
-    assertion(formula_status(All, l_false)),
+    assertion(z3_formula_status(All, l_false)),
     assertion(minimal(Clues)).
 
 % One puzzle, or example, leaves nothing behind for the next, in the same query.

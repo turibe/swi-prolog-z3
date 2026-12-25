@@ -183,6 +183,17 @@ One can also use `z3_push/1`, which fails if status is `l_false` or `l_type_erro
 ?- z3_push(a > b:int and b > c), z3_is_implied(a > c). %% succeeds
 ```
 
+- `z3_formula_status(+Formula, ?Status)`: The status `Formula` would have if it were pushed: `l_true`,
+  `l_false`, or `l_undef` if Z3 cannot decide. Like the two above, it pushes nothing, but they fail both
+  when the answer is no and when Z3 cannot decide (after a timeout, say), or `Formula` is ill-typed. This
+  one tells these apart, and raises a `type_error` for an ill-typed formula. `Formula` is implied by what
+  has been pushed if the status of `not(Formula)` is `l_false`.
+
+```prolog
+?- z3_push(a > b:int and b > c), z3_formula_status(not(a > c), Status). %% Status = l_false: implied
+?- z3_push(a > b:int), z3_formula_status(not(a > 0), Status).           %% Status = l_true: not implied
+```
+
 - `z3_model(-Model)` : Gets a model, if the assertions pushed so far are found to be satisfiable.
 
 ```prolog
