@@ -576,7 +576,8 @@ check_status_arg(Status) :- valid_status_list(L),
 %! z3_push(+Formula, ?Status) is det.
 %  Typechecks Formula against the formulas pushed so far, declares its new symbols, pushes it onto the
 %  global solver, and checks. Status is `l_true`, `l_false`, `l_undef` (Z3 could not decide, as after a
-%  timeout) or `l_type_error` (Formula is not pushed). Does not fail on `l_false`: the inconsistent
+%  timeout) or `l_type_error` (Formula is not pushed): it is ill-typed, Z3 cannot build it, or it gives a
+%  symbol another sort than it had earlier in the query, even if that was undone. Does not fail on `l_false`: the inconsistent
 %  formula stays pushed; see z3_push/1. The push is undone on backtracking. If Status is given, fails
 %  unless the status is that one.
 z3_push(Foriginal, Status) :-
@@ -598,30 +599,33 @@ push_formula(Foriginal, Mode, Status) :-
     %% report(status("asserting", F)),
     ground_version(F, FG, Symbols),
     %% updates the type inference map:
-    (assert_type(FG, bool) ->
-         (
-             %% Only need to declare new symbols:
-             exclude(>>({OldAssoc}/[X], get_assoc(X, OldAssoc, _Y)), Symbols, NewSymbols),
-             %% writeln(compare(Symbols, NewSymbols)),
-             get_type_inference_map(Assoc),
-             z3_declare_types_for_symbols(H, NewSymbols, Assoc),
-             push_solver(Solver),
-             %% We now remove ":" terms from FG. Unfortunately, this can't be done by "ground_version", because
-             %% we use the ":" annotations in the type checking after variables are grounded (assert_type);
-             %% so we do two passes through the term.
-             remove_type_annotations(FG, FG_notypes),
-             (   Mode == assert
-             ->  internal_assert_and_check(Solver, FG_notypes, Status)
-             ;   Status = l_true
-             )
-         )
-    ;  (
-        Status = l_type_error,
+    %% The status is not passed in, since failing for a given Status is not a type error. If either part
+    %% fails, the changes to the type map are undone.
+    (   once(assert_type(FG, bool)),
+        %% Only need to declare new symbols:
+        exclude(>>({OldAssoc}/[X], get_assoc(X, OldAssoc, _Y)), Symbols, NewSymbols),
+        declare_and_push(H, NewSymbols, FG, Mode, S)
+    ->  Status = S
+    ;   Status = l_type_error,
         get_type_inference_map_list(L),
         report(error, "Type error in term: %w. Type map was %w", [FG, L])
-    )
     ).
 
+% Declares NewSymbols in Z3, with their types in the type map, and pushes FG. Fails, after a message, for
+% what type inference does not catch: a symbol that Z3 already has with another sort (it does not undo
+% declarations on backtracking), or a term that Z3 cannot build.
+declare_and_push(H, NewSymbols, FG, Mode, Status) :-
+    get_type_inference_map(Assoc),
+    z3_declare_types_for_symbols(H, NewSymbols, Assoc),
+    push_solver(Solver),
+    %% We now remove ":" terms from FG. Unfortunately, this can't be done by "ground_version", because
+    %% we use the ":" annotations in the type checking after variables are grounded (assert_type);
+    %% so we do two passes through the term.
+    remove_type_annotations(FG, FG_notypes),
+    (   Mode == assert
+    ->  internal_assert_and_check(Solver, FG_notypes, Status)
+    ;   Status = l_true
+    ).
 
 %! z3_push(+Formula) is semidet.
 %  Like z3_push/2, but fails, pushing nothing, if Formula is inconsistent with the formulas pushed so far
@@ -810,7 +814,7 @@ z3_push_and_print(F) :- z3_push_and_print(F, l_true).
 %  formulas pushed so far, `l_false` if it is not, and `l_undef` if Z3 cannot decide. Pushes nothing,
 %  and binds no variable of Formula. Raises a type_error if Formula is ill-typed. If Status is given,
 %  fails unless the status is that one. Z3 does not undo declarations within a query, so a symbol that is
-%  new in Formula must keep the sort it has there: pushing it later with another one fails.
+%  new in Formula must keep the sort it has there: another one later is a type error.
 %
 %  Unlike z3_is_consistent/1 and z3_is_implied/1, which fail in both cases, this tells a no from an
 %  undecided check. So do z3_is_consistent/2 and z3_is_implied/2, which answer yes, no or unknown.
@@ -821,8 +825,7 @@ z3_formula_status(Formula, Status) :-
     ;   type_error(well_typed_formula, Formula)
     ).
 
-% Status is the status of pushing Formula, which is then undone. Fails if Formula is ill-typed: z3_push/2
-% then gives l_type_error, or fails if it is Z3 that cannot build Formula.
+% Status is the status of pushing Formula, which is then undone. Fails if Formula is ill-typed.
 undone_push_status(Formula, Status) :-
     findall_undone(S, z3_push(Formula, S), [Status]),
     Status \== l_type_error.
@@ -1046,6 +1049,28 @@ test(formula_status_pushes_nothing, [forall(member(F, [x > 5, x < 3, x = true, y
     assertion(TypesAfter == Types),
     assertion(var(T)),
     z3_push(x = 4, l_true).
+
+% What type inference does not catch is l_type_error too, and leaves nothing pushed or typed: a sort that
+% clashes with a declaration in Z3 from a push that was undone, and a term Z3 cannot build.
+test(rejected_by_z3, [forall(member(F, [y:real > 0.5, x = 1 and y:real > 0.5,
+                                        w:real = algebraic(0.0, root([-2, 0, 1], 3))]))]) :-
+    z3_push(x:int > 0),
+    \+ \+ z3_push(y:int > 0),
+    raw_solver_scopes(Scopes0),
+    get_type_inference_map_list(Types),
+    z3_push(F, Status),
+    assertion(Status == l_type_error),
+    solver_scopes(Scopes),
+    get_type_inference_map_list(TypesAfter),
+    assertion(Scopes < Scopes0),              % y:int > 0 is popped too
+    assertion(TypesAfter == Types),
+    \+ z3_push(F),
+    z3_push(x = 4, l_true).
+
+test(status_given_no_type_error) :-
+    z3_push(x:int > 0),
+    \+ z3_push(x < 0, l_true),
+    \+ z3_push(x < 0, l_type_error).
 
 %% to see how the model changes:
 %% z3:z3_push(b:int>c,R), z3:z3_push(and(a>d:int,b>e:int),R1), z3_push(f > b), z3_model(M), z3_is_consistent(f < a), z3_model(M1), z3_push(f > a), z3_model(M2).
