@@ -932,14 +932,18 @@ test(eval_list, true(R == [3,4]) ) :-
     z3_push(b= 3),
     z3_eval([1+2, a + b], true, R).
 
-test(undefs, [true(R2 == l_true)]) :-
+% Z3 cannot decide c = 2.0 in the next three tests. It gives up in under a second on a new handle, but on
+% one used for the same formula before, it can run for minutes, or find a model. Hence the reset, so that
+% earlier tests make no difference, and the timeout, in case another version of Z3 runs on.
+test(undefs, [setup((z3_reset, z3_set_timeout(2000))), cleanup(z3_set_timeout(0)), true(R2 == l_true)]) :-
     z3_push(power(a:real,b:int) = c, l_true), z3_push(c=2.0, R1), z3_push(a=2.0, R2),
     assertion(R1 == l_undef).
 
-test(undef_implied) :-
+test(undef_implied, [setup((z3_reset, z3_set_timeout(2000))), cleanup(z3_set_timeout(0))]) :-
     z3_push(power(a:real,b:int) = c, l_true), \+ z3_is_implied(c=2.0).
 
-test(undef_consistent) :- % consistency check fails if l_undef
+% consistency check fails if l_undef
+test(undef_consistent, [setup((z3_reset, z3_set_timeout(2000))), cleanup(z3_set_timeout(0))]) :-
     z3_push(power(a:real,b:int) = c, l_true), \+ z3_is_consistent(c=2.0).
 
 %% to see how the model changes:
