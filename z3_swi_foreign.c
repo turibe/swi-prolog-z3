@@ -1187,47 +1187,7 @@ static int fp_sort_to_term(Z3_context ctx, Z3_sort sort, term_t term) {
     && PL_cons_functor(term, PL_new_functor(PL_new_atom("fp"), 2), widths, widths + 1);
 }
 
-bool z3_sort_to_term(Z3_context ctx, Z3_sort sort, term_t result) {
-
-  Z3_symbol sname = Z3_get_sort_name(ctx, sort);
-  Z3_sort_kind kind = Z3_get_sort_kind(ctx, sort);
-  int size_int;
-  term_t cons_term = PL_new_term_ref();
-  switch (kind) {
-  case Z3_BV_SORT:
-    size_int = Z3_get_bv_sort_size(ctx, sort);
-    term_t size_term = PL_new_term_ref();
-    int res = PL_put_int64(size_term, size_int);
-    if (!res) return FALSE;
-    functor_t f = PL_new_functor(PL_new_atom(Z3_get_symbol_string(ctx, sname)), 1);
-    if (!PL_cons_functor(cons_term, f, size_term)) {
-      return FALSE;
-    }
-    break;
-  case Z3_FLOATING_POINT_SORT:
-  case Z3_ROUNDING_MODE_SORT:
-    if (!fp_sort_to_term(ctx, sort, cons_term)) return FALSE;
-    break;
-  case Z3_ARRAY_SORT: {
-    term_t parts = PL_new_term_refs(2);
-    if (!z3_sort_to_term(ctx, Z3_get_array_sort_domain(ctx, sort), parts)
-        || !z3_sort_to_term(ctx, Z3_get_array_sort_range(ctx, sort), parts + 1)
-        || !PL_cons_functor(cons_term, PL_new_functor(PL_new_atom("array"), 2), parts, parts + 1)) {
-      return FALSE;
-    }
-    break;
-  }
-  default:
-    {
-      Z3_string sname_string = Z3_get_symbol_string(ctx, sname);
-      int res = PL_put_atom_chars(cons_term, sname_string);
-      if (!res) return FALSE;
-    }
-
-  } // end switch
-  return PL_unify(cons_term, result);
-}
-
+static int prolog_sort_term(Z3_context ctx, Z3_sort sort, term_t term);
 
 // works for the function declaration map, not the sort declarations one:
 foreign_t z3_declaration_map_to_term(Z3_context ctx, decl_map declaration_map, term_t result) {
@@ -1252,9 +1212,8 @@ foreign_t z3_declaration_map_to_term(Z3_context ctx, decl_map declaration_map, t
     term_t value_term = PL_new_term_ref();
     Z3_sort sort = Z3_get_range(ctx, value);
 
-    bool res = z3_sort_to_term(ctx, sort, value_term);
-    if (!res) {
-      ERROR("error in z3_sort_to_term\n");
+    if (!prolog_sort_term(ctx, sort, value_term)) {
+      ERROR("could not convert the sort of a declaration\n");
       Z3_ast_vector_dec_ref(ctx, keys);
       return FALSE;
     }
@@ -1452,8 +1411,6 @@ foreign_t remove_declaration(Z3_context ctx, Z3_ast_map map, const char* name_st
 
 
 /********************************************* Datatypes *********************************************/
-
-static int prolog_sort_term(Z3_context ctx, Z3_sort sort, term_t term);
 
 // Registers d under the Prolog name name/arity in map (Z3's own name for it may differ).
 static void register_named(Z3_context ctx, decl_map map, const char *name, unsigned arity, Z3_func_decl d) {
@@ -1910,8 +1867,6 @@ static foreign_t z3_solver_assertions_foreign_locked(handle h, term_t handle_ter
 
 
 /********************************************* SMT-LIB2 *********************************************/
-
-static int prolog_sort_term(Z3_context ctx, Z3_sort sort, term_t term);
 
 // z3_solver_smtlib2(+Handle, -String): the assertions on Handle's solver as an SMT-LIB2 benchmark,
 // with the declarations they need.
