@@ -169,6 +169,8 @@ z3_push(f(a:int) = b and b = 3, Status). %% Status = l_true
 
 Status will be one of `{l_true, l_false, l_undef, l_type_error}`.
 One can also use `z3_push/1`, which fails if status is `l_false` or `l_type_error`.
+Z3 does not undo declarations within a query, so a symbol keeps its sort until the end of the query, even if
+the formula that introduced it is undone: using it with another sort gives `l_type_error`.
 
 - `z3_is_consistent(+Formula)`: Tests whether `Formula` is consistent with what has been pushed so far.
 
