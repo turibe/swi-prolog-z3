@@ -21,7 +21,7 @@ str_in_re/2 is about the whole string, so a pattern has to match all of it: to l
 */
 
 :- use_module(library(lists)).
-:- use_module(library(apply)).
+:- use_module(library(dcg/basics), [digits//1]).
 
 %! z3_regex(+Pattern, -Regex) is det.
 %  Regex is the regular expression written as Pattern, a string or an atom, in this subset of the usual
@@ -64,14 +64,10 @@ bad(Message, Rest, _) :- throw(regex_error(Message, Rest)).
 pattern(R) --> optional_code(0'^), alternatives(R), optional_code(0'$), pattern_end.
 
 pattern_end --> \+ [_], !.
-pattern_end --> ")", !, back(1), bad(regex_unmatched_parenthesis).
-pattern_end --> bad(regex_unexpected_character).
+pattern_end --> bad(regex_unmatched_parenthesis).           % only a ) can be left
 
 optional_code(C) --> [C], !.
 optional_code(_) --> [].
-
-% Steps back over N codes that have just been read; only for the position of an error, so any codes do.
-back(N, Rest0, Rest) :- length(Skipped, N), append(Skipped, Rest0, Rest).
 
 alternatives(R) --> sequence(S), more_alternatives(Ss), { combine(re_union, [S|Ss], R) }.
 
@@ -99,7 +95,7 @@ join_text([], []).
 % atom//1 fails at the end of a sequence: |, ), a $ that ends the pattern, or the end of the text.
 atom(_) --> \+ [_], !, { fail }.
 atom(_) --> peek(C), { memberchk(C, `|)`) }, !, { fail }.
-atom(_) --> peek(0'$), dollar_at_end, !, { fail }.
+atom(_) --> dollar_at_end, !, { fail }.
 atom(R) --> "(", !, group(R).
 atom(R) --> "[", !, class(R).
 atom(R) --> ".", !, { newline(N), R = re_diff(re_allchar, N) }.
@@ -123,7 +119,7 @@ group_end --> ")", !.
 group_end --> \+ [_], !, bad(regex_missing_parenthesis).
 group_end --> bad(regex_unexpected_character).
 
-repetition(R0, R) --> repeat(R0, R1), !, lazy, no_more_repeats, { R = R1 }.
+repetition(R0, R) --> repeat(R0, R1), !, optional_code(0'?), no_more_repeats, { R = R1 }.
 repetition(R, R) --> [].
 
 repeat(R, re_star(R)) --> "*", !.
@@ -131,21 +127,13 @@ repeat(R, re_plus(R)) --> "+", !.
 repeat(R, re_opt(R)) --> "?", !.
 repeat(R0, R) --> "{", bounds(R0, R).
 
-bounds(R, re_loop(R, Low, High)) --> number(Low), ",", number(High), "}", !,
-    (   { Low =< High } -> [] ; back(1), bad(regex_bounds_reversed) ).
+bounds(R, re_loop(R, Low, High)) --> number(Low), ",", number(High), peek(0'}), !,
+    (   { Low =< High } -> "}" ; bad(regex_bounds_reversed) ).
 bounds(R, re_loop(R, Low)) --> number(Low), ",}", !.
 bounds(R, re_loop(R, N, N)) --> number(N), "}", !.
 bounds(_, _) --> bad(regex_bounds).
 
-number(N) --> digit(D), digits(Ds), { number_codes(N, [D|Ds]) }.
-
-digits([D|Ds]) --> digit(D), !, digits(Ds).
-digits([]) --> [].
-
-digit(D) --> [D], { D >= 0'0, D =< 0'9 }.
-
-lazy --> "?", !.
-lazy --> [].
+number(N) --> digits(Ds), { Ds = [_|_], number_codes(N, Ds) }.
 
 no_more_repeats --> peek(C), { memberchk(C, `*+?{`) }, !, bad(regex_double_repeat).
 no_more_repeats --> [].
