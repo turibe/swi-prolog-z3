@@ -12,6 +12,7 @@
 %% the shifts bvshl, bvlshr (logical) and bvashr (arithmetic), and comparisons such as bvult
 %% (unsigned) and bvslt (signed). A numeral of width W is int2bv(W, N); to keep the formulas short,
 %% the examples write plain numbers, and bits/3 turns them into int2bv(W, N).
+%% zero_extend(N, X) and sign_extend(N, X) add N bits to X, and extract(High, Low, X) takes some out.
 %%
 %% Models give bit vectors as unsigned numbers; answers about signed values convert them.
 %%
@@ -58,11 +59,13 @@ main :- forall(question(Name, _), example(Name)).
 
 %! bits(+Width, +Formula, -Expanded) is det.
 %  Expanded is Formula with each integer N replaced by the bit vector int2bv(Width, N). Sorts, as in
-%  x:bv(32), and int2bv/2 terms are left as they are.
+%  x:bv(32), int2bv/2 terms, and the numbers of bits in zero_extend/2 and extract/3 are left as they are.
 bits(W, N, int2bv(W, N)) :- integer(N), !.
 bits(_, T, T) :- \+ compound(T), !.
 bits(_, T, T) :- T = int2bv(_, _), !.
 bits(W, X:Sort, Y:Sort) :- !, bits(W, X, Y).
+bits(W, zero_extend(N, X), zero_extend(N, Y)) :- !, bits(W, X, Y).
+bits(W, extract(High, Low, X), extract(High, Low, Y)) :- !, bits(W, X, Y).
 bits(W, T, E) :- T =.. [F | Args], maplist(bits(W), Args, EArgs), E =.. [F | EArgs].
 
 %! prove(+Width, +Formula, +Vars, -Answer) is det.
@@ -173,14 +176,12 @@ answer(abs_negative, Answer) :-
     M = bvashr(x:bv(32), 31),
     prove(32, bvsle(0, bvsub(bvxor(x, M), M)), signed([x]), Answer).
 
-% The bits x and y share, plus half of those they do not: no step can overflow. To compare with the
-% exact average, x and y are 64-bit numbers below 2^32, so that x + y is exact; the trick's result
-% is the same at 32 bits, since none of its values reaches 2^32.
+% The bits x and y share, plus half of those they do not: no step can overflow. The sum of x and y with one
+% more bit is exact, and its bits 32 to 1 are half of it, rounded down.
 answer(average, Answer) :-
-    Average = bvadd(bvand(x:bv(64), y:bv(64)), bvlshr(bvxor(x, y), 1)),
-    Limit is 1 << 32,
-    prove(64, implies(bvult(x, Limit) and bvult(y, Limit), Average = bvlshr(bvadd(x, y), 1)),
-          [x, y], Answer).
+    Average = bvadd(bvand(x:bv(32), y:bv(32)), bvlshr(bvxor(x, y), 1)),
+    Sum = bvadd(zero_extend(1, x), zero_extend(1, y)),
+    prove(32, Average = extract(32, 1, Sum), [x, y], Answer).
 
 % Counting bits in parallel: first in each pair of bits, then in each group of four, then in each
 % byte; the multiplication adds the four bytes into the top one. It is compared with a plain sum of
