@@ -187,7 +187,8 @@ One can also use `z3_push/1`, which fails if status is `l_false` or `l_type_erro
   `l_false`, or `l_undef` if Z3 cannot decide. Like the two above, it pushes nothing, but they fail both
   when the answer is no and when Z3 cannot decide (after a timeout, say), or `Formula` is ill-typed. This
   one tells these apart, and raises a `type_error` for an ill-typed formula. `Formula` is implied by what
-  has been pushed if the status of `not(Formula)` is `l_false`.
+  has been pushed if the status of `not(Formula)` is `l_false`. A symbol that is new in `Formula` stays
+  declared in Z3 for the rest of the query, so give it the same sort later.
 
 ```prolog
 ?- z3_push(a > b:int and b > c), z3_formula_status(not(a > c), Status). %% Status = l_false: implied

@@ -333,6 +333,12 @@ popn(Numpops) :- get_global_handle(S),
                  ; report(error, "error popping Z3 solver\n")
                  ).
 
+% findall/3, which undoes the pushes of Goal, and their types. Pops Z3's solver to match at once, not at
+% the next push, also if Goal raises an error.
+findall_undone(Template, Goal, Results) :-
+    call_cleanup(findall(Template, Goal, Found), resolve_solver_depth(_)),
+    Results = Found.
+
 %% user-visible:
 
 %! solver_scopes(-N)
@@ -370,10 +376,9 @@ z3_reason_unknown(Reason) :-
 %  solver is left as it was.
 z3_optimize(Objectives, Model) :-
     must_be(list, Objectives),
-    % findall/3 undoes the push that typechecks and declares the objectives. Only ground results
-    % come out, and they are paired with the Objectives themselves, which may contain variables.
-    findall(M-Values, optimal_model(Objectives, M, Values), Found),
-    resolve_solver_depth(_),
+    % This undoes the push that typechecks and declares the objectives. Only ground results come out,
+    % and they are paired with the Objectives themselves, which may contain variables.
+    findall_undone(M-Values, optimal_model(Objectives, M, Values), Found),
     Found = [Model0-Values],
     maplist([O, V, O = V]>>true, Objectives, Values, Pairs),
     Model = Model0.put(objectives, Pairs).
@@ -407,9 +412,8 @@ z3_unsat_core(Formulas, Core) :-
     must_be(list, Formulas),
     length(Formulas, N),
     numlist_labels(N, Labels),
-    % findall/3 undoes the push; only the ground labels come out, so Formulas are not copied.
-    findall(CoreLabels, core_labels(Formulas, Labels, CoreLabels), Found),
-    resolve_solver_depth(_),          % pop the labelled formulas now, not at the next push
+    % Only the ground labels come out, so Formulas are not copied.
+    findall_undone(CoreLabels, core_labels(Formulas, Labels, CoreLabels), Found),
     Found = [CoreLabels],
     labelled_subset(Labels, Formulas, CoreLabels, Core).
 
@@ -447,17 +451,14 @@ z3_relax(Formulas, Kept) :-
     typed_quickxplain(relax, Formulas, Kept).
 
 % Runs QuickXplain (Mode explain or relax) on Formulas, typed together first. QuickXplain runs on
-% numbered formulas inside findall/3, which undoes the pushes; only the numbers come out, so
+% numbered formulas inside findall_undone/3, which undoes the pushes; only the numbers come out, so
 % Formulas, which may contain Prolog variables, are not copied.
 typed_quickxplain(Mode, Formulas, Result) :-
     must_be(list, Formulas),
     length(Formulas, N),
     numlist(0, N, [0|Is]),                           % numlist(1, 0, _) fails, so start from 0
     pairs_keys_values(Numbered, Is, Formulas),
-    catch(findall(Numbers, quickxplain_numbers(Mode, Formulas, Numbered, Numbers), Found),
-          Error,
-          ( resolve_solver_depth(_), throw(Error) )),
-    resolve_solver_depth(_),
+    findall_undone(Numbers, quickxplain_numbers(Mode, Formulas, Numbered, Numbers), Found),
     Found = [Numbers],
     % Not findall/3, which would copy: the result must be the caller's own terms, in their order.
     include([I-_]>>memberchk(I, Numbers), Numbered, Chosen),
@@ -806,7 +807,8 @@ z3_push_and_print(F) :- z3_push_and_print(F, l_true).
 %  Status is the status Formula would have if it were pushed: `l_true` if it is consistent with the
 %  formulas pushed so far, `l_false` if it is not, and `l_undef` if Z3 cannot decide. Pushes nothing,
 %  and binds no variable of Formula. Raises a type_error if Formula is ill-typed. If Status is given,
-%  fails unless the status is that one.
+%  fails unless the status is that one. Z3 does not undo declarations within a query, so a symbol that is
+%  new in Formula must keep the sort it has there: pushing it later with another one fails.
 %
 %  Unlike z3_is_consistent/1 and z3_is_implied/1, which fail in both cases, this tells a no from an
 %  undecided check. Formula is implied by the formulas pushed if the status of not(Formula) is
@@ -818,14 +820,10 @@ z3_formula_status(Formula, Status) :-
     ;   type_error(well_typed_formula, Formula)
     ).
 
-% Status is the status of pushing Formula; findall/3 undoes the push, and its types. Fails if Formula is
-% ill-typed: z3_push/2 then gives l_type_error, or fails if it is Z3 that cannot build Formula.
+% Status is the status of pushing Formula, which is then undone. Fails if Formula is ill-typed: z3_push/2
+% then gives l_type_error, or fails if it is Z3 that cannot build Formula.
 undone_push_status(Formula, Status) :-
-    catch(findall(S, z3_push(Formula, S), Statuses),
-          Error,
-          ( resolve_solver_depth(_), throw(Error) )),
-    resolve_solver_depth(_),
-    Statuses = [Status],
+    findall_undone(S, z3_push(Formula, S), [Status]),
     Status \== l_type_error.
 
 %! z3_is_consistent(+Formula) is semidet.
@@ -1279,13 +1277,13 @@ test(string_type_error) :-
 
 :- begin_tests(z3pl_timeout, [setup(reset_globals), cleanup((z3_set_timeout(0), free_globals))]).
 
-% The pigeonhole problem with 9 pigeons and 8 holes, as one conjunction of clauses; it takes
-% about 0.1 s to prove unsatisfiable, far longer than a 1 ms timeout.
+% The pigeonhole problem with 8 pigeons and 7 holes, as one conjunction of clauses; it takes
+% about 0.05 s to prove unsatisfiable, far longer than a 1 ms timeout.
 pigeonhole_formula(F) :-
     findall(C, pigeonhole_clause(C), Cs),
     F =.. [and|Cs].
-pigeonhole_clause(C) :- between(1, 9, I), findall(P, (between(1, 8, J), pigeonhole:pigeon(I, J, P)), Ps), C =.. [or|Ps].
-pigeonhole_clause(not(and(A, B))) :- between(1, 8, J), between(1, 9, I), between(1, 9, K), I < K,
+pigeonhole_clause(C) :- between(1, 8, I), findall(P, (between(1, 7, J), pigeonhole:pigeon(I, J, P)), Ps), C =.. [or|Ps].
+pigeonhole_clause(not(and(A, B))) :- between(1, 7, J), between(1, 8, I), between(1, 8, K), I < K,
                                      pigeonhole:pigeon(I, J, A), pigeonhole:pigeon(K, J, B).
 
 :- use_module(examples/pigeonhole, []).
