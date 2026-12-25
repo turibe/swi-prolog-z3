@@ -340,7 +340,8 @@ translate_entry(Entry, NewEntry) :-
     NewEntry = (NK:Value).
 
 %! z3_declarations(+Handle, -List) is det.
-%  List is the constant and function declarations for Handle, as `(Name/Arity):Sort` terms.
+%  List is the constant and function declarations for Handle, as `(Name/Arity):Sort` terms, with each Sort
+%  written as in formulas, such as `int`; for a function, it is the sort of its result.
 z3_declarations(H, L) :- z3_get_declarations(H, LG), maplist(translate_entry, LG, L).
 
 %! z3_enum_declarations(+Handle, -List)
@@ -1770,7 +1771,7 @@ test(other_sorts, [forall(array_sort_model(Formulas, Name, Expected))]) :-
 test(declarations, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]) :-
     z3_declare_function(H, d, array(int, array(int, real))),
     z3_declarations(H, Ds),
-    assertion(Ds == [(d/0):array('Int', array('Int', 'Real'))]).
+    assertion(Ds == [(d/0):array(int, array(int, real))]).
 
 % Simplified terms keep the Prolog names, so they can be asserted again.
 test(simplify, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]) :-

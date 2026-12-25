@@ -228,19 +228,9 @@ add_formula(F) :- push_formula(F, NewMap, NewSymbols, Status),
 %  written as in formulas.
 decl(M) :-
     get_repl_handle(H),
-    z3_declarations(H, Z0),
-    maplist([Symbol:S0, Symbol:S]>>prolog_sort(S0, S), Z0, Z),
+    z3_declarations(H, Z),
     declarations(D),
     M = {z3:Z, pl:D}.
-
-% prolog_sort(+Z3Sort, -Sort): the sort with Z3's name Z3Sort, such as 'Int', as written in formulas.
-prolog_sort('Int', Sort) :- !, Sort = int.
-prolog_sort('Real', Sort) :- !, Sort = real.
-prolog_sort('Bool', Sort) :- !, Sort = bool.
-prolog_sort('String', Sort) :- !, Sort = string.
-prolog_sort('RegEx', Sort) :- !, Sort = regex.
-prolog_sort(array(I0, V0), Sort) :- !, Sort = array(I, V), prolog_sort(I0, I), prolog_sort(V0, V).
-prolog_sort(Sort, Sort).
 
 %% user-visible:
 

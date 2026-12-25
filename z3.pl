@@ -257,7 +257,8 @@ z3_enum_declarations(D) :- get_global_handle(H),
                            z3_enum_declarations(H, D).
 
 %! z3_declarations(-DeclList) is det.
-%  DeclList is the current declarations of constants and functions, as `(Name/Arity):Sort` terms.
+%  DeclList is the current declarations of constants and functions, as `(Name/Arity):Sort` terms, with each
+%  Sort written as in formulas, such as `int`; for a function, it is the sort of its result.
 z3_declarations(D) :- get_global_handle(H),
                       z3_declarations(H, D).
 
@@ -1811,15 +1812,15 @@ test(inferred_types) :-
     z3_reset,
     z3_push(select(store(c, 1, 2.5), i) > 2.0),
     z3_declarations(Ds),
-    assertion(memberchk((c/0):array('Int', 'Real'), Ds)),
-    assertion(memberchk((i/0):'Int', Ds)).
+    assertion(memberchk((c/0):array(int, real), Ds)),
+    assertion(memberchk((i/0):int, Ds)).
 
 % An array whose element type is never determined gets an uninterpreted element sort.
 test(unknown_element_sort) :-
     z3_reset,
     z3_push(a:array(int, _) = b),
     z3_declarations(Ds),
-    assertion(memberchk((a/0):array('Int', uninterpreted), Ds)).
+    assertion(memberchk((a/0):array(int, uninterpreted), Ds)).
 
 test(type_error) :-
     z3_reset,
@@ -2119,7 +2120,7 @@ test(inferred_sort) :-
     assertion(As == [forall([x:int], f(x) * 0 = x * 0)]),
     z3_declarations(Ds),
     assertion(\+ memberchk((x/0):_, Ds)),                   % the bound x is not a constant
-    assertion(memberchk((f/1):'Int', Ds)).
+    assertion(memberchk((f/1):int, Ds)).
 
 test(implied) :-
     z3_reset,
@@ -2138,7 +2139,7 @@ test(shadowing) :-
     z3_push(x:bool),
     z3_push(forall([x:int], x * 0 = 0), _),
     z3_declarations(Ds),
-    assertion(memberchk((x/0):'Bool', Ds)),
+    assertion(memberchk((x/0):bool, Ds)),
     assertion(z3_is_implied(x)).
 
 test(type_error_in_body) :-
