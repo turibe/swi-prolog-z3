@@ -314,9 +314,8 @@ for example after a timeout), `F` is added, with a warning. `z3_help/0` lists th
   - `relax(+Fs, -Kept)`: a maximal subset of `Fs` consistent with them, preferring earlier formulas;
   - `optimize(+Objectives, -M)`: a model that is best for `Objectives` (see Optimization).
 
-  These use `z3.pl` (`z3_unsat_core/2` and so on), with the formulas added so far pushed first. They
-  run inside `findall/3`, so `z3.pl`'s own formulas are unaffected, but don't call them while you
-  have `z3.pl` formulas pushed in the same query.
+  These use `z3.pl` (`z3_unsat_core/2` and so on), in a solver of their own with the formulas added so far, so
+  `z3.pl`'s own formulas and declarations are unaffected.
 - Sessions: `save_formulas(+File)` saves the formulas added so far, and `add_formulas(+File)` adds
   the formulas saved in `File`.
 

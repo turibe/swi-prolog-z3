@@ -243,6 +243,12 @@ test(declare_lambda, [true(X==uninterpreted)]) :-
     z3_declare(H, f/1, lambda([X], real)),
     z3_free_handle(H).
 
+% With an enumeration sort that comes from a script.
+test(enum_declarations_assoc, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]) :-
+    z3_parse_smtlib2(H, "(declare-datatypes ((shade 0)) (((light) (dark)))) (declare-const s shade) (assert (= s dark))", _, _),
+    z3_enum_declarations_assoc(H, Map),
+    assertion(get_assoc(dark/0, Map, shade)).
+
 test(expand) :-
     z3_expand_term(isoneof(x,a,b), or(x=a,x=b)).
 

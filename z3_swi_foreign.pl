@@ -2119,9 +2119,6 @@ test(enumeration_declared, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]
     z3_enum_declarations(H, Es),
     assertion(memberchk((light/0):shade, Es)),
     assertion(memberchk((dark/0):shade, Es)),
-    use_module(z3_utils, []),              % not loaded with this file
-    z3_utils:z3_enum_declarations_assoc(H, Map),
-    assertion(get_assoc(dark/0, Map, shade)),
     forall(member(F, Fs), z3_assert(H, F)),
     z3_check(H, l_true).
 
