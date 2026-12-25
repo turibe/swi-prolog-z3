@@ -32,7 +32,8 @@ Run `make`: the C code has changed. Some programs also need changes.
 
 - `z3_push/2` gives the status `l_type_error`, instead of failing, for a formula that Z3 rejects.
 - `z3_declare_enum/2` succeeds if the sort already has the same values, and raises a `permission_error` if it
-  has others. It used to fail in both cases.
+  has others. It used to fail in both cases. Built-in names, such as `int` for the sort or `true` for a value,
+  now raise a `permission_error` too.
 - In the low-level `z3_swi_foreign.pl`, wrong arguments raise ISO errors instead of failing: for example, an
   unbound variable in a formula, or popping more scopes than there are. Handles, ASTs and symbols are opaque
   objects (blobs), not integers. `z3_swi_foreign:z3_finalize_memory/0`, which is not exported, raises an error

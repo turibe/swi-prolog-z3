@@ -7,6 +7,7 @@
               typecheck_formula_list/3, % convenience
               typecheck_to_list/3, % convenience
               mappable_symbol/1, % true if arg is not a pre-declared atom or function symbol
+              builtin_constant/1, % builtin_constant(?Name): true, false, the rounding modes, re_all and so on
               algebraic_value/1, % true for an algebraic(Approx, root(Coefficients, Index)) number
               quantifier/3,      % quantifier(+Q, -BoundVariables, -Body) for forall/2 and exists/2
               canonical_sort/2   % canonical_sort(+Sort, -Canonical): float32 is fp(8, 24), and so on
@@ -266,6 +267,13 @@ rounding_mode(rtz).
 regex_constant(re_allchar).
 regex_constant(re_all).
 regex_constant(re_none).
+
+%! builtin_constant(?Name) is nondet.
+%  The atoms with a built-in meaning as constants, which cannot name anything else.
+builtin_constant(true).
+builtin_constant(false).
+builtin_constant(Name) :- rounding_mode(Name).
+builtin_constant(Name) :- regex_constant(Name).
 
 % Floating-point terms typed by rules in typecheck/4, rather than by signature/3.
 fp_special(fp_value).

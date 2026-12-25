@@ -1342,6 +1342,8 @@ foreign_t z3_declare_enum_foreign(term_t handle_term, term_t sort_name_term, ter
   return locked_rval;
 }
 
+static bool builtin_sort_name(const char *name);
+
 static foreign_t z3_declare_enum_foreign_locked(handle h, term_t handle_term, term_t sort_name_term, term_t enum_names_list) {
   int rval = TRUE;
   (void) rval; (void) handle_term;
@@ -1368,6 +1370,7 @@ static foreign_t z3_declare_enum_foreign_locked(handle h, term_t handle_term, te
   if (n == 0) {
     return PL_domain_error("non_empty_list", enum_names_list);
   }
+  if (builtin_sort_name(sort_name_string)) return PL_permission_error("declare", "datatype", sort_name_term);
 
   const Z3_symbol sort_name = mk_symbol(ctx, sort_name_term);
   if (sort_name == NULL) {
@@ -2492,6 +2495,8 @@ static int re_loop_to_term(const Z3_context ctx, Z3_func_decl decl, unsigned ari
     bounds[1] = bounds[0];
     num_params = 2;
   }
+  // SMT-LIB allows Low > High, which matches nothing; re_loop does not.
+  if (num_params == 2 && bounds[0] > bounds[1]) return PL_unify_atom_chars(term, "re_none");
   term_t args = PL_new_term_refs(3), result = PL_new_term_ref();
   if (!PL_put_term(args, subterms)) return FALSE;
   for (unsigned i = 0; i < num_params; i++) {

@@ -79,6 +79,7 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
 
 :- use_module(type_inference, [
                   mappable_symbol/1,
+                  builtin_constant/1,
                   quantifier/3,
                   typecheck_term/5
               ]).
@@ -192,11 +193,19 @@ reset_globals :-
 %! z3_declare_enum(+EnumName,+ValueList)
 %  Declares the given enum type, as ranging over the given list of values. This is not undone by
 %  backtracking; z3_reset/0 clears it. Declaring it again with the same values, in any order, does
-%  nothing, so code that declares its enums can run more than once; with other values, it raises a
-%  `permission_error`.
-z3_declare_enum(N,V) :- get_global_handle(H),
+%  nothing, so code that declares its enums can run more than once; with other values, or with a built-in
+%  constant such as `true` as a value, it raises a `permission_error`.
+z3_declare_enum(N,V) :- check_enum_values(V),
+                        get_global_handle(H),
                         z3_declare_enum(H,N,V),
                         add_datatype_functions_to_type_map(H).
+
+% Raises a permission_error if one of Values already means something else.
+check_enum_values(Values) :-
+    (   is_list(Values), member(V, Values), atom(V), builtin_constant(V)
+    ->  permission_error(declare, constant, V)
+    ;   true
+    ).
 
 %! z3_declare_datatype(+Name, +Constructors) is det.
 %  Declares the algebraic datatype Name, with Constructors: each an atom, or a term C(Field:Sort, ...),
@@ -347,6 +356,27 @@ popn(Numpops) :- get_global_handle(S),
 findall_undone(Template, Goal, Results) :-
     call_cleanup(findall(Template, Goal, Found), resolve_solver_depth(_)),
     Results = Found.
+
+% findall_in_new_solver(+Milliseconds, ?Template, :Goal, -Results): findall/3, with a new handle as the global
+% one while Goal runs, limited to Milliseconds for each check. What Goal pushes and declares, enumerations
+% included, is gone afterwards, and does not mix with what was there before. For stateful_repl.pl.
+:- meta_predicate findall_in_new_solver(+, ?, 0, -).
+
+findall_in_new_solver(Ms, Template, Goal, Results) :-
+    empty_assoc(Empty),
+    ( get_global_handle(H) -> Old = handle(H) ; Old = none ),
+    setup_call_cleanup(( z3_new_handle(New), nb_setval(global_handle, New) ),
+                       findall(Template,
+                               ( z3_set_timeout(New, Ms),
+                                 b_setval(solver_depth, 0),         % these two are undone by findall/3
+                                 set_type_inference_map(Empty),
+                                 Goal ),
+                               Found),
+                       ( restore_global_handle(Old), z3_free_handle(New) )),
+    Results = Found.
+
+restore_global_handle(handle(H)) :- nb_setval(global_handle, H).
+restore_global_handle(none) :- nb_delete(global_handle).
 
 %% user-visible:
 
