@@ -830,6 +830,31 @@ test(enum_compound_value, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H)),
                            throws(error(type_error(atom, f(x)), _))] ) :-
     z3_declare_enum(H, c, [f(x)]).
 
+% Z3 frees the ASTs of popped formulas. When it kept them all, this used over 25 MB more.
+test(popped_formulas_freed, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]) :-
+    z3_declare_function(H, x, int),
+    z3_declare_function(H, g(int), int),
+    push_and_pop(H, 1, 2000),
+    z3_alloc_bytes(Before),
+    push_and_pop(H, 2001, 12000),
+    z3_alloc_bytes(After),
+    assertion(After - Before < 5_000_000).
+
+push_and_pop(H, From, To) :-
+    forall(between(From, To, I),
+           ( z3_solver_push(H, _), z3_assert(H, g(x + I) > I), z3_solver_pop(H, 1, _) )).
+
+% An AST that Prolog holds stays valid while Z3 makes and frees others, and is released with its blob.
+test(ast_blob_kept, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]) :-
+    z3_declare_function(H, x, int),
+    z3_declare_function(H, g(int), int),
+    term_to_z3_ast(H, g(x + 123456) > 7, Ast),
+    push_and_pop(H, 1, 1000),
+    garbage_collect_atoms,
+    push_and_pop(H, 1001, 2000),
+    z3_ast_to_term(H, Ast, Term),
+    assertion(Term == (g(x + 123456) > 7)).
+
 test(enum_redeclare_same, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))] ) :-
     z3_declare_enum(H, c, [red, green]),
     z3_declare_enum(H, c, [red, green]),
