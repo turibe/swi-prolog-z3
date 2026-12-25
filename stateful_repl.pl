@@ -84,6 +84,7 @@ only if it is consistent with the formulas added before; otherwise it fails and 
               ]).
 
 :- use_module(type_inference, [
+                  builtin_constant/1,
                   typecheck_term/5
               ]).
 
@@ -98,6 +99,7 @@ only if it is consistent with the formulas added before; otherwise it fails and 
               ]).
 
 :- use_module(library(assoc)).
+:- use_module(library(occurs), [sub_term/2]).
 
 %! z3_help
 %  Print help.
@@ -250,16 +252,19 @@ add(F) :- add_formula(F).
 %! declare_enum(+Name, +Values) is det.
 %  Declares the enumeration sort Name, with the given list of Values, for the formulas added from now on.
 %  It is kept until reset/0; save_formulas/1 does not save it. Declaring it again with the same values
-%  does nothing; with others, or if one of Values is already the name of a constant, it raises a
-%  `permission_error`.
+%  does nothing. Raises a `permission_error` if it has others, if one of Values is already the name of a
+%  constant, or if the formulas so far use Name as an uninterpreted sort.
 declare_enum(Name, Values) :-
     get_repl_handle(H),
     get_type_map(Map0),
     nb_getval(repl_enums, Enums),
     (   memberchk(Name-_, Enums)
     ->  z3_declare_enum(H, Name, Values)            % checks that the values are the same
-    ;   (   member(V, Values), get_assoc(V/0, Map0, _)
+    ;   must_be(list(atom), Values),
+        (   member(V, Values), ( builtin_constant(V) ; get_assoc(V/0, Map0, _) )
         ->  permission_error(declare, constant, V)
+        ;   sort_in_use(Name)
+        ->  permission_error(declare, datatype, Name)
         ;   true
         ),
         z3_declare_enum(H, Name, Values),
@@ -270,6 +275,18 @@ declare_enum(Name, Values) :-
         append(Enums, [Name-Values], Enums1),
         nb_setval(repl_enums, Enums1)
     ).
+
+% The formulas added so far use the sort Name: for a symbol, or only inside a formula, as for a bound
+% variable.
+sort_in_use(Name) :-
+    get_type_map(Map),
+    assoc_to_values(Map, Types),
+    get_recorded_formulas(Formulas),
+    (   Sorts = Types
+    ;   sub_term(T, Formulas), nonvar(T), ( T = _:Sorts ; T = const_array(Sorts, _) )
+    ),
+    sub_term(S, Sorts), S == Name,
+    !.
 
 %! asserted(-List) is det.
 %  List is the formulas added so far, in the order added.
@@ -384,21 +401,18 @@ via_z3pl(Formulas, Predicate, Subset) :-
     via_z3pl_goal(( Goal, positions(Subset0, Formulas, Positions) ), Positions, Found),
     include_positions(Formulas, 1, Found, Subset).
 
-% via_z3pl_goal(+Goal, +Template, -Result): runs Goal with z3.pl, with the formulas added so far
-% pushed first, in order, its enumeration sorts, and its timeout; Result is Template's copy. The pushes are undone by
-% findall/3, so z3.pl's own formulas are unaffected. Fails if Goal fails.
+% via_z3pl_goal(+Goal, +Template, -Result): runs Goal with z3.pl, in a solver of its own with the REPL's
+% timeout, its enumeration sorts, and the formulas added so far, in order; Result is Template's copy.
+% z3.pl's own formulas and declarations are unaffected. Fails if Goal fails.
 via_z3pl_goal(Goal, Template, Result) :-
     get_recorded_formulas(Recorded),
     nb_getval(repl_enums, Enums),
     repl_timeout(Ms),
-    ( nb_current(z3_timeout, Old) -> true ; Old = 0 ),
-    setup_call_cleanup(z3:z3_set_timeout(Ms),
-                       findall(Template,
-                               ( forall(member(Name-Values, Enums), z3:z3_declare_enum(Name, Values)),
-                                 maplist(z3_push, Recorded),
-                                 Goal ),
-                               Found),
-                       z3:z3_set_timeout(Old)),
+    z3:findall_in_new_solver(Ms, Template,
+                             stateful_repl:( forall(member(Name-Values, Enums), z3:z3_declare_enum(Name, Values)),
+                                             maplist(z3_push, Recorded),
+                                             Goal ),
+                             Found),
     Found = [Result].
 
 % The positions in Formulas of the elements of Subset, a sublist of Formulas.
@@ -447,7 +461,8 @@ smtlib2(String) :-
 %  add/1 does (see z3_smtlib2_formulas/2). Fails at the first one that is inconsistent with the
 %  formulas added so far, or ill-typed; those before it stay added.
 add_smtlib2(String) :-
-    z3_smtlib2_formulas(String, Formulas),
+    % in a solver of its own, since this declares the script's datatypes in z3.pl:
+    z3:findall_in_new_solver(0, Fs, stateful_repl:z3_smtlib2_formulas(String, Fs), [Formulas]),
     maplist(add, Formulas).
 
 %! show_status
@@ -487,7 +502,6 @@ test(bit_vector_numerals) :-
 
 test(declare_enum) :-
      reset,
-     z3:free_globals,                           % explain/2 below needs z3.pl's handle; it makes one
      add(n:int > 0),
      declare_enum(tint, [cyan, magenta, yellow]),
      declare_enum(tint, [yellow, cyan, magenta]),
@@ -509,6 +523,56 @@ test(declare_enum_value_in_use, [error(permission_error(declare, constant, cyan)
      reset,
      add(cyan:int > 0),
      declare_enum(tint2, [cyan]).
+
+test(declare_enum_reserved_value, [forall(member(V, [true, rne, re_all])), error(permission_error(declare, constant, V))]) :-
+     reset,
+     declare_enum(tint, [cyan, V]).
+
+test(declare_enum_reserved_sort, [error(permission_error(declare, datatype, int))]) :-
+     reset,
+     declare_enum(int, [cyan]).
+
+sort_use(v:tint = w).
+sort_use(f(v:tint) = 1).
+sort_use((v:array(int, tint)) = w).
+sort_use(forall([v:tint], g(v))).
+
+test(declare_enum_sort_in_use, [forall(sort_use(F)), error(permission_error(declare, datatype, tint))]) :-
+     reset,
+     add(F),
+     declare_enum(tint, [cyan, magenta]).
+
+% The predicates that use z3.pl leave no declarations there, so names can be used again after reset/0; and
+% they leave z3.pl's own formulas as they were.
+test(enums_not_left_in_z3pl) :-
+     z3:z3_reset,
+     z3_push(k:int > 5),
+     reset, declare_enum(tint, [cyan, magenta]), add(x:tint = cyan), explain([x = magenta], C1),
+     assertion(C1 == [x = magenta]),
+     reset, declare_enum(tint, [red, green]), add(x:tint = red), explain([x = green, x = red], C2),
+     assertion(C2 == [x = green]),
+     reset, add(cyan:int > 1), optimize([minimize(cyan)], M),
+     assertion(memberchk(cyan = 2, M.constants)),
+     assertion(z3:z3_enum_declarations([])),
+     assertion(z3:z3_is_implied(k > 4)),
+     assertion(\+ z3:z3_is_implied(k > 6)),
+     assertion(z3:solver_scopes(1)).
+
+test(smtlib2_enums_not_left_in_z3pl) :-
+     z3:z3_reset,
+     forall(member(Values, ["(light) (dark)", "(red) (dark)"]),
+            ( reset,
+              format(string(S), "(declare-datatypes ((shade 0)) ((~w))) (declare-const s shade) (assert (= s dark))", [Values]),
+              add_smtlib2(S) )),
+     assertion(z3:z3_enum_declarations([])).
+
+test(z3pl_restored_after_error) :-
+     z3:z3_reset,
+     z3_push(k:int > 5),
+     reset,
+     catch(explain([n:int = 1, n = true], _), E, true),
+     assertion(nonvar(E)),
+     assertion(z3:z3_is_implied(k > 4)).
 
 test(decl_sorts) :-
      reset,

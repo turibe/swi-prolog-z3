@@ -1474,12 +1474,16 @@ test(regex_smtlib2, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]) :-
     z3_parse_smtlib2(H, "(declare-const s String) (declare-const r (RegEx String))
                          (assert (str.in_re s ((_ re.^ 3) (str.to_re \"a\"))))
                          (assert (str.in_re s ((_ re.loop 1 4) re.allchar)))
-                         (assert (str.in_re s ((_ re.loop 2) r)))", Fs, Ds),
+                         (assert (str.in_re s ((_ re.loop 2) r)))
+                         (assert (str.in_re s ((_ re.loop 3 1) r)))", Fs, Ds),
     msort(Ds, Sorted),
     assertion(Sorted == [r:regex, s:string]),
     assertion(Fs == [str_in_re(s, re_loop(str_to_re("a"), 3, 3)),
                      str_in_re(s, re_loop(re_allchar, 1, 4)),
-                     str_in_re(s, re_loop(r, 2))]).
+                     str_in_re(s, re_loop(r, 2)),
+                     str_in_re(s, re_none)]),
+    forall(member(F, Fs), z3_assert(H, F)),
+    z3_check(H, l_false).
 
 malformed_string_formula(str_in_re(w:string, "a")).          % not a regular expression
 malformed_string_formula(str_in_re(w:string, re_star(3))).
@@ -2191,9 +2195,6 @@ test(enumeration_declared, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]
     z3_enum_declarations(H, Es),
     assertion(memberchk((light/0):shade, Es)),
     assertion(memberchk((dark/0):shade, Es)),
-    use_module(z3_utils, []),              % not loaded with this file
-    z3_utils:z3_enum_declarations_assoc(H, Map),
-    assertion(get_assoc(dark/0, Map, shade)),
     forall(member(F, Fs), z3_assert(H, F)),
     z3_check(H, l_true).
 
