@@ -553,11 +553,21 @@ fits_width(X, W) :- X < 1 << W, X >= -(1 << (W - 1)).
 typecheck_term(Term, Type, MapIn, TermOut, MapOut) :-
     mark_literals(Term, Marked, Types, []),
     once(typecheck(Marked, Type, MapIn, MapOut)),
-    maplist([T]>>(var(T) -> T = int ; true), Types),
-    (   member(T, Types), T \== int
+    default_ints(Types, false, BitVectors),
+    (   BitVectors == true
     ->  literal_values(Marked, TermOut)
     ;   TermOut = Term
     ).
+
+% default_ints(+Types, +BitVectors0, -BitVectors): the Types still unknown are int; BitVectors is true if some
+% other one is not.
+default_ints([], BitVectors, BitVectors).
+default_ints([T|Ts], BitVectors0, BitVectors) :-
+    (   var(T)   -> T = int, BitVectors1 = BitVectors0
+    ;   T == int -> BitVectors1 = BitVectors0
+    ;   BitVectors1 = true
+    ),
+    default_ints(Ts, BitVectors1, BitVectors).
 
 % The type of a literal in typecheck_term/5 is a variable with the attribute type_inference, which can only
 % be an int or a bit vector; so the literal in 0 = x and x = y:bv(8) does not make x an int.
@@ -577,7 +587,7 @@ mark_literals(X, X, Ts, Ts) :- constant_term(X), !.
 mark_literals(X:Sort, Y:Sort, Ts0, Ts) :- !, mark_literals(X, Y, Ts0, Ts).
 mark_literals(X, Y, Ts0, Ts) :-
     compound_name_arguments(X, F, Args),
-    (   parameters(X, F, Parameters)
+    (   parameters(X, Parameters)
     ->  mark_arguments(Args, 1, Parameters, Args1, Ts0, Ts)
     ;   foldl(mark_literals, Args, Args1, Ts0, Ts)
     ),
@@ -592,27 +602,32 @@ mark_arguments([A|As], I, Parameters, [B|Bs], Ts0, Ts) :-
     I1 is I + 1,
     mark_arguments(As, I1, Parameters, Bs, Ts1, Ts).
 
-% Constants whose arguments are not terms.
-constant_term(X) :- algebraic_value(X).
+% Constants whose arguments are not terms. (Facts for each functor here and in parameters/2, so that clause
+% indexing finds them: they are tried on every subterm.)
+constant_term(algebraic(Approx, Root)) :- algebraic_value(algebraic(Approx, Root)).
 constant_term(fp_value(_, _)).
 constant_term(bv_numeral(_)).
 constant_term(mk_numeral(_, _)).
 constant_term(mk_unsigned_int64(_, _)).
 
-% parameters(+Term, +Functor, -Positions): the arguments of Term that are not terms, but numbers of bits,
-% sorts, or bound variables.
-parameters(Q, _, [1]) :- quantifier(Q, _, _).
-parameters(int2bv(_, _), _, [1]).
-parameters(zero_extend(_, _), _, [1]).
-parameters(sign_extend(_, _), _, [1]).
-parameters(rotate_left(_, _), _, [1]).
-parameters(rotate_right(_, _), _, [1]).
-parameters(extract(_, _, _), _, [1, 2]).
-parameters(const_array(_, _), _, [1]).
-parameters(re_loop(_, _, _), _, [2, 3]).
-parameters(re_loop(_, _), _, [2]).
-parameters(fp_from_ieee_bv(_, _), _, [2]).
-parameters(T, F, [3]) :- memberchk(F, [to_fp, to_fp_unsigned, fp_to_sbv, fp_to_ubv]), compound_name_arity(T, F, 3).
+% parameters(+Term, -Positions): the arguments of Term that are not terms, but numbers of bits, sorts, or
+% bound variables.
+parameters(forall(_, _), [1]).
+parameters(exists(_, _), [1]).
+parameters(int2bv(_, _), [1]).
+parameters(zero_extend(_, _), [1]).
+parameters(sign_extend(_, _), [1]).
+parameters(rotate_left(_, _), [1]).
+parameters(rotate_right(_, _), [1]).
+parameters(extract(_, _, _), [1, 2]).
+parameters(const_array(_, _), [1]).
+parameters(re_loop(_, _, _), [2, 3]).
+parameters(re_loop(_, _), [2]).
+parameters(fp_from_ieee_bv(_, _), [2]).
+parameters(to_fp(_, _, _), [3]).
+parameters(to_fp_unsigned(_, _, _), [3]).
+parameters(fp_to_sbv(_, _, _), [3]).
+parameters(fp_to_ubv(_, _, _), [3]).
 
 literal_values('$literal'(N, Type), Value) :- !,
     (   Type = bv(W)
@@ -621,10 +636,7 @@ literal_values('$literal'(N, Type), Value) :- !,
     ;   Value = N
     ).
 literal_values(X, X) :- \+ compound(X), !.
-literal_values(X, Y) :-
-    compound_name_arguments(X, F, Args),
-    maplist(literal_values, Args, Args1),
-    compound_name_arguments(Y, F, Args1).
+literal_values(X, Y) :- mapargs(literal_values, X, Y).
 
 concat_args([], [], E, E).
 concat_args([X|Xs], [W|Ws], Ein, Eout) :-

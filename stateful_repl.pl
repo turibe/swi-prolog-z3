@@ -68,6 +68,7 @@ only if it is consistent with the formulas added before; otherwise it fails and 
                   z3_remove_declaration/3,
                   z3_check/2,
                   z3_declare_enum/3,
+                  z3_datatypes/2,
                   z3_reason_unknown/2,
                   z3_set_timeout/2,
                   z3_solver_pop/3,
@@ -82,11 +83,11 @@ only if it is consistent with the formulas added before; otherwise it fails and 
                   ground_version/3,
                   remove_type_annotations/2,
                   z3_expand_term/2,
-                  z3_datatype_declarations_assoc/2
+                  add_datatype_declarations/3,
+                  check_enum_values/1
               ]).
 
 :- use_module(type_inference, [
-                  builtin_constant/1,
                   typecheck_term/5
               ]).
 
@@ -158,8 +159,7 @@ clear_globals :- (nb_current(repl_handle, H) -> (
                  ; true),
                  empty_assoc(Empty),
                  set_type_map(Empty),
-                 set_recorded_formulas([]),
-                 nb_setval(repl_enums, []).
+                 set_recorded_formulas([]).
 
 
 reset_globals :- clear_globals,
@@ -260,24 +260,21 @@ add(F) :- add_formula(F).
 declare_enum(Name, Values) :-
     get_repl_handle(H),
     get_type_map(Map0),
-    nb_getval(repl_enums, Enums),
-    (   memberchk(Name-_, Enums)
-    ->  z3_declare_enum(H, Name, Values)            % checks that the values are the same
+    z3_datatypes(H, Datatypes),
+    (   memberchk(datatype(Name, _), Datatypes)
+    ->  true                                        % z3_declare_enum/3 checks that the values are the same
     ;   must_be(list(atom), Values),
-        (   member(V, Values), ( builtin_constant(V) ; get_assoc(V/0, Map0, _) )
+        check_enum_values(Values),
+        (   member(V, Values), get_assoc(V/0, Map0, _)
         ->  permission_error(declare, constant, V)
         ;   sort_in_use(Name)
         ->  permission_error(declare, datatype, Name)
         ;   true
-        ),
-        z3_declare_enum(H, Name, Values),
-        z3_datatype_declarations_assoc(H, New),
-        assoc_to_list(New, Pairs),
-        foldl([K-T, M0, M]>>put_assoc(K, M0, T, M), Pairs, Map0, Map),
-        set_type_map(Map),
-        append(Enums, [Name-Values], Enums1),
-        nb_setval(repl_enums, Enums1)
-    ).
+        )
+    ),
+    z3_declare_enum(H, Name, Values),
+    add_datatype_declarations(H, Map0, Map),
+    set_type_map(Map).
 
 % The formulas added so far use the sort Name: for a symbol, or only inside a formula, as for a bound
 % variable.
@@ -409,10 +406,11 @@ via_z3pl(Formulas, Predicate, Subset) :-
 % z3.pl's own formulas and declarations are unaffected. Fails if Goal fails.
 via_z3pl_goal(Goal, Template, Result) :-
     get_recorded_formulas(Recorded),
-    nb_getval(repl_enums, Enums),
+    get_repl_handle(H),
+    z3_datatypes(H, Enums),                         % declare_enum/2 is the only way to declare one here
     repl_timeout(Ms),
     z3:findall_in_new_solver(Ms, Template,
-                             stateful_repl:( forall(member(Name-Values, Enums), z3:z3_declare_enum(Name, Values)),
+                             stateful_repl:( forall(member(datatype(Name, Values), Enums), z3:z3_declare_enum(Name, Values)),
                                              maplist(z3_push, Recorded),
                                              Goal ),
                              Found),
