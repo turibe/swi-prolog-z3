@@ -623,6 +623,11 @@ constants or functions (with the arities shown, where they matter).
   - arithmetic: `bvadd`, `bvsub`, `bvmul`, `bvudiv`, `bvsdiv`, `bvurem`, `bvsrem`, `bvsmod`, `bvneg`;
   - bitwise: `bvand`, `bvor`, `bvxor`, `bvnand`, `bvnor`, `bvxnor`, `bvnot`, `bvredand`, `bvredor`;
   - shifts: `bvshl`, `bvlshr`, `bvashr`;
+  - rotations by a fixed number of bits: `rotate_left(N, X)`, `rotate_right(N, X)`;
+  - changes of width: `zero_extend(N, X)` and `sign_extend(N, X)` add `N` bits, `extract(High, Low, X)` is
+    bits `High` down to `Low` of `X` (bit 0 is the least significant), and `concat(X, Y, ...)` joins bit
+    vectors, with the bits of `X` highest. Numbers of bits are integers, not formulas, and the width of
+    `X` must be known when the formula is read, from left to right (annotate it, as in `x:bv(8)`);
   - comparisons: `bvult`, `bvule`, `bvugt`, `bvuge`, `bvslt`, `bvsle`, `bvsgt`, `bvsge`;
   - overflow checks: `bvadd_no_overflow/3`, `bvadd_no_underflow/2`, `bvsub_no_overflow/2`,
     `bvsub_no_underflow/3`, `bvmul_no_overflow/3`, `bvmul_no_underflow/2`, `bvneg_no_overflow/1`,
@@ -630,8 +635,8 @@ constants or functions (with the arities shown, where they matter).
 
   Formulas that mix integers and bit vectors, with `bv2int` or with `int2bv` of an expression, can be very
   slow for Z3. Stay within bit vectors where possible, using wider ones for values that could overflow:
-  `average` in [examples/bit_tricks.pl](examples/bit_tricks.pl) is proved in hundredths of a second with
-  64-bit vectors, while the same property stated with `bv2int` did not finish in a minute.
+  `average` in [examples/bit_tricks.pl](examples/bit_tricks.pl) is proved in hundredths of a second by
+  adding a bit with `zero_extend`, while the same property stated with `bv2int` did not finish in a minute.
 
 Two places know these names: `type_inference.pl`, which types formulas for `z3.pl`, and the conversion in
 `z3_swi_foreign.c`. A name added to one should be added to the other.

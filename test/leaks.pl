@@ -66,6 +66,8 @@ iteration(I) :-
     z3_assert(H, f(a) = (b:int) + 1),
     z3_assert(H, c:color <> red),
     z3_assert(H, bv:bv(8) = int2bv(8, 5)),
+    z3_assert(H, extract(7, 0, rotate_left(1, concat(bv:bv(8), sign_extend(8, bv:bv(8))))) <> zero_extend(4, extract(3, 0, bv:bv(8)))),
+    ignore(z3_assert(H, extract(8, 0, bv:bv(8)) = bv:bv(8))),
     z3_assert(H, (r:real) * (r:real) = 2.0),       % an irrational value in the model
     z3_assert(H, (sqrt2:real) = algebraic(0.0, root([-2, 0, 1], 1))),   % and one given to Z3
     z3_assert(H, (str:string) = str_concat("héllo ", int_to_str(str_len("✓")))),

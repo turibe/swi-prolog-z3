@@ -2300,6 +2300,35 @@ static int fp_conversion_to_term(const Z3_context ctx, Z3_ast ast, Z3_decl_kind 
 }
 
 /*
+  Bit-vector operations with integer parameters, which are not arguments in Z3, as accepted by
+  term_to_ast: zero_extend(N, X), sign_extend(N, X), rotate_left(N, X), rotate_right(N, X) and
+  extract(High, Low, X). subterms has the converted X. Returns -1 if decl is none of these.
+*/
+static int bv_parametric_to_term(const Z3_context ctx, Z3_func_decl decl, unsigned arity,
+                                 term_t subterms, term_t term) {
+  const char *name;
+  unsigned num_params = 1;
+  switch (Z3_get_decl_kind(ctx, decl)) {
+  case Z3_OP_ZERO_EXT:     name = "zero_extend"; break;
+  case Z3_OP_SIGN_EXT:     name = "sign_extend"; break;
+  case Z3_OP_ROTATE_LEFT:  name = "rotate_left"; break;
+  case Z3_OP_ROTATE_RIGHT: name = "rotate_right"; break;
+  case Z3_OP_EXTRACT:      name = "extract"; num_params = 2; break;
+  default: return -1;
+  }
+  if (arity != 1 || Z3_get_decl_num_parameters(ctx, decl) != num_params) return -1;
+  term_t args = PL_new_term_refs(num_params + 1);
+  for (unsigned i = 0; i < num_params; i++) {
+    if (Z3_get_decl_parameter_kind(ctx, decl, i) != Z3_PARAMETER_INT) return -1;
+    if (!PL_put_integer(args + i, Z3_get_decl_int_parameter(ctx, decl, i))) return FALSE;
+  }
+  term_t result = PL_new_term_ref();
+  return PL_put_term(args + num_params, subterms)
+    && PL_cons_functor_v(result, PL_new_functor(PL_new_atom(name), num_params + 1), args)
+    && PL_unify(term, result);
+}
+
+/*
   While converting a quantifier's body back to Prolog, the names of the variables it binds, innermost
   quantifier first. Z3 refers to a bound variable by a de Bruijn index: 0 is the last variable of
   the innermost quantifier, then the ones before it, then the outer quantifiers' variables.
@@ -2551,6 +2580,8 @@ static foreign_t ast_to_term_scoped(const Z3_context ctx, Z3_ast ast, term_t ter
       free(name);
       return ok;
     }
+    int bv_op = bv_parametric_to_term(ctx, decl, arity, subterms, term);
+    if (bv_op != -1) return bv_op;
     // int2bv(Width, N) and bv2int(BV, Signed), as accepted by term_to_ast: Z3's int2bv has the width
     // as a parameter, not an argument, and its bv2int is unsigned.
     if (Z3_get_decl_kind(ctx, decl) == Z3_OP_INT2BV && arity == 1) {
@@ -4217,6 +4248,16 @@ static Z3_ast compound_to_ast(const handle h, decl_map declaration_map, const ch
     CHECK_ARITY(name_string, 2, arity);
     result = Z3_mk_bvxor(ctx, subterms[0], subterms[1]);
   }
+  else if (strcmp(name_string, "concat") == 0) {   // the first argument has the highest bits
+    if (arity < 2) {
+      ERROR("concat should have at least 2 arguments\n");
+      return NULL;
+    }
+    result = subterms[0];
+    for (size_t i = 1; i < arity && result != NULL; i++) {
+      result = Z3_mk_concat(ctx, result, subterms[i]);
+    }
+  }
 
 
   // ********************************************* uninterpreted compound term_to_ast  ****************************************/
@@ -4917,6 +4958,52 @@ Z3_ast term_to_ast(const handle h, decl_map declaration_map, const term_t formul
       if (arg == NULL) return NULL;
       result = Z3_mk_int2bv(ctx, width, arg);
       return result;
+    }
+
+    // Bit-vector operations whose first argument, N, is a number of bits, a parameter in Z3:
+    Z3_ast (*mk_with_bits)(Z3_context, unsigned, Z3_ast) =
+      strcmp(name_string, "zero_extend") == 0 ? Z3_mk_zero_ext
+      : strcmp(name_string, "sign_extend") == 0 ? Z3_mk_sign_ext
+      : strcmp(name_string, "rotate_left") == 0 ? Z3_mk_rotate_left
+      : strcmp(name_string, "rotate_right") == 0 ? Z3_mk_rotate_right
+      : NULL;
+    if (mk_with_bits != NULL) {
+      CHECK_ARITY(name_string, 2, arity);
+      term_t args = PL_new_term_refs(2);
+      int bits;
+      if (!PL_get_arg(1, formula, args) || !PL_get_arg(2, formula, args + 1)) return NULL;
+      if (!PL_get_integer(args, &bits) || bits < 0) {
+        ERROR("First argument to %s should be a non-negative integer\n", name_string);
+        return NULL;
+      }
+      Z3_ast arg = term_to_ast(h, declaration_map, args + 1);
+      if (arg == NULL) return NULL;
+      if (Z3_get_sort_kind(ctx, Z3_get_sort(ctx, arg)) != Z3_BV_SORT) {
+        ERROR("Second argument to %s should be a bit vector\n", name_string);
+        return NULL;
+      }
+      return mk_with_bits(ctx, bits, arg);
+    }
+
+    if (strcmp(name_string, "extract") == 0) {
+      CHECK_ARITY(name_string, 3, arity);
+      term_t args = PL_new_term_refs(3);
+      int high, low;
+      for (int i = 0; i < 3; i++) {
+        if (!PL_get_arg(i + 1, formula, args + i)) return NULL;
+      }
+      if (!PL_get_integer(args, &high) || !PL_get_integer(args + 1, &low) || low < 0 || high < low) {
+        ERROR("extract(High, Low, X) needs integers High >= Low >= 0\n");
+        return NULL;
+      }
+      Z3_ast arg = term_to_ast(h, declaration_map, args + 2);
+      if (arg == NULL) return NULL;
+      Z3_sort sort = Z3_get_sort(ctx, arg);
+      if (Z3_get_sort_kind(ctx, sort) != Z3_BV_SORT || (unsigned) high >= Z3_get_bv_sort_size(ctx, sort)) {
+        ERROR("Third argument to extract should be a bit vector with more than %d bits\n", high);
+        return NULL;
+      }
+      return Z3_mk_extract(ctx, high, low, arg);
     }
 
     if (strcmp(name_string, "bvadd_no_overflow")==0

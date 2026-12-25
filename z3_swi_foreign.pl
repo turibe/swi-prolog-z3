@@ -1045,6 +1045,7 @@ unbound_formula(H, z3_assert(H, a:int > _)).
 unbound_formula(H, z3_assert(H, a:_ > 1)).
 unbound_formula(H, z3_assert(H, bv2int(a:bv(8), _) > 1)).
 unbound_formula(H, z3_assert(H, int2bv(_, 5) = a:bv(8))).
+unbound_formula(H, z3_assert(H, rotate_left(_, a:bv(8)) = a)).
 unbound_formula(H, z3_simplify(H, _ + 1, _)).
 unbound_formula(H, term_to_z3_ast(H, f(_), _)).
 
@@ -2002,6 +2003,41 @@ test(bv2int_round_trip, [setup(smt_handle(H)), cleanup((z3_free_handle(H), z3_fr
     z3_assert(H2, w = int2bv(8, 5)),        % positive: the two values agree, so x > signed fails
     z3_check(H2, S3),
     assertion(S3 == l_false).
+
+% The operations with integer parameters come back as they were given, and mean the same.
+bv_parametric(zero_extend(8, w), 0x00b5).
+bv_parametric(sign_extend(8, w), 0xffb5).
+bv_parametric(extract(6, 2, w), 0b01101).
+bv_parametric(concat(w, extract(3, 0, w)), 0xb55).
+bv_parametric(rotate_left(3, w), 0b10101101).
+bv_parametric(rotate_right(3, w), 0b10110110).
+
+test(bv_parametric, [setup(smt_handle(H)), cleanup((z3_free_handle(H), z3_free_handle(H2))),
+                     forall(bv_parametric(T, Value))]) :-
+    z3_assert(H, w = int2bv(8, 0xb5)),
+    z3_assert(H, bv2int(T, false) = x),
+    z3_solver_assertions(H, As),
+    assertion(memberchk(bv2int(T, false) = x, As)),
+    smt_handle(H2),
+    forall(member(A, As), z3_assert(H2, A)),
+    z3_check(H2, S1),
+    assertion(S1 == l_true),
+    z3_assert(H2, x <> Value),
+    z3_check(H2, S2),
+    assertion(S2 == l_false).
+
+test(bv_concat_many, [setup(smt_handle(H)), cleanup(z3_free_handle(H))]) :-
+    z3_assert(H, bv2int(concat(int2bv(4, 1), int2bv(4, 2), int2bv(4, 3)), false) = x),
+    z3_assert(H, x <> 0x123),
+    z3_check(H, S),
+    assertion(S == l_false).
+
+test(bv_parametric_bad, [setup(smt_handle(H)), cleanup(z3_free_handle(H)),
+                         forall(member(T, [zero_extend(-1, w), zero_extend(x, w), sign_extend(1, x), rotate_left(1.0, w),
+                                           rotate_right(1, 2, w), extract(8, 0, w), extract(1, 2, w), extract(1, 0, x),
+                                           concat(w), concat(w, x)])),
+                         fail]) :-
+    z3_assert(H, bv2int(T, false) = x).
 
 % Exporting and parsing gives back the assertions, and their declarations.
 test(round_trip, [setup(smt_handle(H)), cleanup((z3_free_handle(H), z3_free_handle(H2)))]) :-
