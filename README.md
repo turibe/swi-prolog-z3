@@ -3,9 +3,10 @@
 Code to use Z3 as a constraint solver inside SWI Prolog, for a CLP(CC) implementation.
 Supports much of Z3: propositional logic, equality, integer and real arithmetic (nonlinear too, with
 exact irrational values in models), bit vectors, IEEE floating point, strings, arrays, uninterpreted
-functions and sorts, enumeration sorts, and quantifiers; and finding unsat cores, minimal explanations
-and relaxations of conflicting constraints, optimization, and timeouts. Not yet supported: algebraic
-datatypes, regular expressions, and SMT-LIB2 import and export (see [FUTURE-WORK.md](FUTURE-WORK.md)).
+functions and sorts, enumeration sorts, algebraic datatypes, and quantifiers; and finding unsat cores,
+minimal explanations and relaxations of conflicting constraints, optimization, timeouts, and SMT-LIB2
+import and export. Not yet supported: regular expressions (see [FUTURE-WORK.md](FUTURE-WORK.md)).
+[CHANGELOG.md](CHANGELOG.md) has the release notes.
 
 With the high-level API in `z3.pl`, Z3 works like a Prolog constraint solver: each formula is added to
 the solver incrementally, and is removed again when Prolog backtracks. This lets you search for
@@ -23,8 +24,8 @@ Github: [https://github.com/turibe/swi-prolog-z3](https://github.com/turibe/swi-
 
 ## Installation:
 
-Tested on macOS (arm64) with SWI-Prolog 11.0.0 (Homebrew; earlier also 9.1.21), and Z3 5.4.2 (built
-from source with CMake), Z3 5.4.1 (Homebrew), and Z3 4.12.6.
+Tested on macOS (arm64) with SWI-Prolog 11.0.1 (Homebrew; earlier also 9.1.21), and Z3 5.4.2 (built
+from source with CMake, and from Homebrew); earlier versions also with Z3 4.12.6.
 
 1. Install swi-prolog. This can be done via brew, macports, or download. See [https://www.swi-prolog.org/](https://www.swi-prolog.org/).
 

@@ -1,0 +1,94 @@
+# Release notes
+
+## 0.9.0 (not yet released)
+
+The first tagged release. The notes compare it with the code as it was in 2024.
+
+The [README](README.md) describes everything below, and [examples/](examples/README.md) has worked examples
+of most of it.
+
+### Before you upgrade
+
+Run `make`: the C code has changed. Some programs also need changes.
+
+**In formulas**
+
+- **Many names are now built in**, and can no longer name your own constants or functions. Most have a
+  prefix (`str_`, `fp_`), but some are likely to be in use: `select`, `store`, `concat`, `extract`, `forall`,
+  `exists`. "Reserved names" in the README lists them all.
+- **`string` is Z3's string sort**; it used to be an uninterpreted sort. `float` and `double` are no longer
+  sort names, and raise an error: use `real`, or a floating-point sort such as `float64`.
+- **Dividing an integer by a real is real division.** With `x = 3`, `x / 2.0` used to be 1, and is now 3/2.
+- **More type errors are caught**, such as `x:int = true`. Arithmetic takes integers, reals and Booleans only.
+- **Irrational values in models** are `algebraic(Approx, root(Coefficients, Index))`, not `'RootObject'`.
+
+**In predicates**
+
+- `z3_push/2` gives the status `l_type_error`, instead of failing, for a formula that Z3 rejects.
+- `z3_declare_enum/2` succeeds if the sort already has the same values, and raises a `permission_error` if it
+  has others. It used to fail in both cases. Built-in names, such as `int` for the sort or `true` for a value,
+  now raise a `permission_error` too.
+- `z3_declarations/1`, `z3_enum_declarations/1` and their low-level versions write sorts as formulas do: `int`,
+  `real`, `bool` and `string`, instead of `'Int'`, `'Real'`, `'Bool'` and `'String'`.
+- In the low-level `z3_swi_foreign.pl`, wrong arguments raise ISO errors instead of failing: for example, an
+  unbound variable in a formula, or popping more scopes than there are. Handles, ASTs and symbols are opaque
+  objects (blobs), not integers. `z3_swi_foreign:z3_finalize_memory/0`, which is not exported, raises an error
+  while any handle exists.
+
+### New in formulas
+
+- **Strings**: `str_concat`, `str_len`, `str_contains` and others, with full Unicode.
+- **Arrays**: `array(IndexSort, ValueSort)`, with `select`, `store` and `const_array`.
+- **Algebraic datatypes**, such as lists, trees and records: `z3_declare_datatype/2` and
+  `z3_declare_datatypes/1`.
+- **Quantifiers**: `forall(Vars, Body)` and `exists(Vars, Body)`.
+- **IEEE floating point**: `float16` to `float128` and `fp(Ebits, Sbits)`, with rounding modes.
+- **Bit vectors**: `zero_extend`, `sign_extend`, `extract`, `concat`, `rotate_left` and `rotate_right`. Integers
+  can be used where a bit vector is expected: `bvadd(x:bv(8), 1) = 200`. One that does not fit the width is a
+  type error.
+- **Algebraic numbers**: irrational values are exact, and can be used in formulas again.
+
+### New in `z3.pl`
+
+- **Conflicts**: `z3_unsat_core/2` finds formulas that conflict, `z3_minimal_core/2` and `z3_explain/2` a minimal
+  set of them, and `z3_relax/2` a maximal set that can hold together. `z3_explain/3` also tells whether the set
+  is known to be minimal.
+- **Optimization**: `z3_optimize/2`, with `minimize`, `maximize` and weighted `soft` constraints.
+- **Timeouts**: `z3_set_timeout/1` and `z3_reason_unknown/1`. `call_with_time_limit/2` and Ctrl-C now stop a
+  running check.
+- **Telling "no" from "unknown"**: `z3_is_implied/2` and `z3_is_consistent/2` answer `yes`, `no` or `unknown`, and
+  `z3_formula_status/2` gives the status a formula would have if it were pushed.
+- **SMT-LIB2**: `z3_smtlib2/1` exports the formulas pushed so far; `z3_push_smtlib2/1` and
+  `z3_smtlib2_formulas/2` import a script.
+
+### New in `stateful_repl.pl`
+
+- `declare_enum/2`, `timeout/1`, `reason_unknown/1`, `unsat_core/2`, `explain/2`, `relax/2`, `optimize/2`, `smtlib2/1`
+  and `add_smtlib2/1`. `z3_help/0` lists all commands.
+- Formulas are kept in the order they were added. An `add/1` that is interrupted is undone.
+
+### Fixed
+
+- `z3_is_implied/1` and `z3_is_consistent/1` could leave a formula from an abandoned branch asserted after
+  backtracking, which gave wrong answers.
+- Popped formulas are freed. Before, a handle kept every formula until it was freed itself: 500,000 rounds of
+  push, assert and pop took 1.7 GB, and now take 74 MB.
+- Many bugs in the C code: crashes on invalid or stale references, memory leaks, and unsafe use of a handle
+  from several threads.
+- A type error next to a long sum of reals could take exponential time to report.
+
+### Building and testing
+
+- `make` builds the library, also with Homebrew's Z3, and it loads from any directory on macOS.
+- `make test` runs the tests, and `make leaks` checks the C code for memory leaks (macOS only).
+- Tested on macOS (arm64) with SWI-Prolog 11.0.1 from Homebrew, and with Z3 5.4.2, from Homebrew and built from
+  source. It has not been tested on Linux or Windows.
+
+### Known limitations
+
+- Regular expressions, parametric datatypes, and patterns and lambda terms in quantifiers are not supported.
+- Z3 cannot decide every formula, above all with quantifiers or nonlinear integer arithmetic: set a timeout.
+- `z3.pl` and `stateful_repl.pl` export `:` as an operator with a non-standard priority, so where they are
+  loaded, `lists:append/3` must be written `lists:(append/3)`.
+
+[FUTURE-WORK.md](FUTURE-WORK.md) has more on these, and on what may come next.

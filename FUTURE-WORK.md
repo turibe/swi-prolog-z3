@@ -8,7 +8,7 @@ functions, bit vectors, arithmetic (nonlinear too, with exact irrational values 
 logic and equality, pseudo-Boolean `atleast`/`atmost`, strings, arrays, quantifiers and IEEE floating
 point; unsat cores, explanations and relaxations, optimization, timeouts and interrupts; SMT-LIB2 import
 and export; algebraic datatypes; and Prolog variables in formulas, with `z3_label/1`. Still open:
-items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24 and 28.
+items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24, 28 and 29.
 
 ## Gaps in what is already there
 
@@ -276,7 +276,26 @@ term such as `f(T) + f(T)`, nested, takes time exponential in its depth, althoug
 `T` once. The conversions in `z3_swi_foreign.c` could remember the subterms they have converted. Type
 inference and the other passes over a formula in Prolog would need the same.
 
+## Releases
+
+### 29. Tag and publish release 0.9.0 (small)
+
+The notes are written, in `CHANGELOG.md`, but nothing is tagged. Once #61, #62 and #63 are merged, in that order:
+
+1. On an up-to-date `main`, run `make`, `make test` and `make leaks`.
+2. In `CHANGELOG.md`, replace "not yet released" with the date, and add anything merged since the notes were
+   written. Commit that to `main`.
+3. Tag that commit and push the tag: `git tag -a v0.9.0 -m "Release 0.9.0"`, then `git push origin v0.9.0`.
+4. Publish a GitHub release for the tag, with the 0.9.0 section of `CHANGELOG.md` as its text:
+   `gh release create v0.9.0 --verify-tag --title "0.9.0" --notes-file FILE`. Relative links, such as the one to
+   `README.md`, may not work there: make them full URLs.
+
+The version is 0.9.0 rather than 1.0.0 because item 17, the priority of `:`, is open, and settling it could break
+programs. Settle it before 1.0.0.
+
 ## Suggested order
+
+29 first, once its pull requests are merged. Then:
 
 Parametric datatypes (a leftover of 6) when needed; 11 when independent queries on shared declarations are
 needed; 28 if formulas that repeat large subterms turn out to be common; and 13 when SWI-Prolog's `undo/1` is
