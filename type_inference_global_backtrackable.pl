@@ -3,7 +3,7 @@
 :- module(type_inference_global_backtrackable, [
               initialize_map/0,
               initialize_map/1,
-              assert_type/2,
+              assert_type/3,
               assert_formula_list_types/1,
               set_map/1,
               get_map/1,               % -Assoc : gets map as an assoc
@@ -61,11 +61,12 @@ assert_formula_list_types(L) :-
     set_map(Enew).
 
 
-%! assert_type(+Term, +Type)
-%  Type checks the given Term as having Type, and updates the current map accordingly.
-assert_type(Term, Type) :- get_map(E),
-                           type_inference:typecheck(Term, Type, E, Enew),
-                           set_map(Enew).
+%! assert_type(+Term, +Type, -TermOut) is semidet.
+%  Type checks the given Term as having Type, and updates the current map accordingly. TermOut is Term with
+%  its bit-vector numerals written with int2bv/2 (see typecheck_term/5).
+assert_type(Term, Type, TermOut) :- get_map(E),
+                                    type_inference:typecheck_term(Term, Type, E, TermOut, Enew),
+                                    set_map(Enew).
 
 
 %%%%%%%%%%%% unit tests %%%%%%%%%%%
@@ -76,7 +77,7 @@ test(init) :-
     get_map(E), empty_assoc(E).
 
 test(failtest, [fail]) :-
-    assert_type(a, bool), assert_type(a, real).
+    assert_type(a, bool, _), assert_type(a, real, _).
 
 test(inferencetest, [true(X-Y == int-lambda([int], int)) , nondet ]) :-
     assert_formula_list_types([f(a) > 1, b:int > a]),

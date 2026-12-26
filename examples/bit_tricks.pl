@@ -10,8 +10,8 @@
 %% Bit vectors are fixed-width machine words: arithmetic wraps around, as in C. Their operations
 %% are bvadd, bvsub, bvmul, bvudiv (unsigned) and bvsdiv (signed), bvand, bvor, bvxor, bvnot, bvneg,
 %% the shifts bvshl, bvlshr (logical) and bvashr (arithmetic), and comparisons such as bvult
-%% (unsigned) and bvslt (signed). A numeral of width W is int2bv(W, N); to keep the formulas short,
-%% the examples write plain numbers, and bits/3 turns them into int2bv(W, N).
+%% (unsigned) and bvslt (signed). A plain number, as in bvsub(x, 1), is a bit vector of the width that the
+%% operation needs; int2bv(W, N) gives the width.
 %% zero_extend(N, X) and sign_extend(N, X) add N bits to X, and extract(High, Low, X) takes some out.
 %%
 %% Models give bit vectors as unsigned numbers; answers about signed values convert them.
@@ -57,25 +57,13 @@ main :- forall(question(Name, _), example(Name)).
 % ------------------------------------------------------------------------------------------------
 % Helpers.
 
-%! bits(+Width, +Formula, -Expanded) is det.
-%  Expanded is Formula with each integer N replaced by the bit vector int2bv(Width, N). Sorts, as in
-%  x:bv(32), int2bv/2 terms, and the numbers of bits in zero_extend/2 and extract/3 are left as they are.
-bits(W, N, int2bv(W, N)) :- integer(N), !.
-bits(_, T, T) :- \+ compound(T), !.
-bits(_, T, T) :- T = int2bv(_, _), !.
-bits(W, X:Sort, Y:Sort) :- !, bits(W, X, Y).
-bits(W, zero_extend(N, X), zero_extend(N, Y)) :- !, bits(W, X, Y).
-bits(W, extract(High, Low, X), extract(High, Low, Y)) :- !, bits(W, X, Y).
-bits(W, T, E) :- T =.. [F | Args], maplist(bits(W), Args, EArgs), E =.. [F | EArgs].
-
 %! prove(+Width, +Formula, +Vars, -Answer) is det.
 %  Answer is yes if Formula holds for all values of its constants, of Width bits. Otherwise it is
 %  counterexample(Values), with Values the constants Vars, as Name = Value, where Formula fails;
 %  signed(Vars) gives them as signed numbers. Answer is unknown if Z3 cannot decide, as after a
 %  timeout. Leaves not(Formula) pushed: Formula always holds exactly when that has no solution.
 prove(W, Formula, Vars, Answer) :-
-    bits(W, Formula, F),
-    push_checked(not(F), Status),
+    push_checked(not(Formula), Status),
     (   Status == l_false
     ->  Answer = yes
     ;   Status == l_true, z3_model(M)
@@ -199,9 +187,8 @@ answer(popcount, Answer) :-
 % more precision, but x * m must fit in 16 bits; the first shift that works is the answer.
 answer(divide_by_3, Answer) :-
     between(1, 15, S),
-    bits(16, forall([x:bv(16)], implies(bvult(x, 256), bvlshr(bvmul(x, m:bv(16)), S) = bvudiv(x, 3))),
-         F),
-    push_checked(F, Status),
+    push_checked(forall([x:bv(16)], implies(bvult(x, 256), bvlshr(bvmul(x, m:bv(16)), S) = bvudiv(x, 3))),
+                 Status),
     Status \== l_false,       % an undecided shift might be the smallest, so stop there
     !,
     (   Status == l_true, z3_model(Model)

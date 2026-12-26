@@ -81,7 +81,7 @@ only if it is consistent with the formulas added before; otherwise it fails and 
               ]).
 
 :- use_module(type_inference, [
-                  typecheck/4
+                  typecheck_term/5
               ]).
 
 % Unsat cores, explanations, relaxations and optimization are delegated to z3.pl (see via_z3pl/3).
@@ -166,7 +166,7 @@ push_formula(Formula, NewMap, NewSymbols, Status) :-
     get_type_map(OldAssoc),
     z3_expand_term(Formula, FormulaTransformed),
     ground_version(FormulaTransformed, FG, Symbols),
-    (typecheck(FG, bool, OldAssoc, NewMap) -> true ;
+    (typecheck_term(FG, bool, OldAssoc, FGtyped, NewMap) -> true ;
      print_message(error, z3_message("Type error for %w", [FG])),
      fail
      ),
@@ -175,7 +175,7 @@ push_formula(Formula, NewMap, NewSymbols, Status) :-
     get_repl_handle(Handle),
     z3_declare_types_for_symbols(Handle, NewSymbols, NewMap),
     z3_solver_push(Handle, _),
-    remove_type_annotations(FG, FG_notypes),
+    remove_type_annotations(FGtyped, FG_notypes),
     catch(( z3_assert(Handle, FG_notypes) -> z3_check(Handle, Status) ; Status = not_asserted ),
           Error,
           ( undo_push(NewSymbols), throw(Error) )),
@@ -433,6 +433,12 @@ test(clear_types) :-
      add(x:int = y:int),
      (add((b:real = c:real) and (1 = 2)) -> true ;
       add(b:int = c:int)).
+
+test(bit_vector_numerals) :-
+     reset,
+     add(x:bv(8) = 200),
+     implied(bvadd(x, 56) = 0),
+     \+ add(x <> 256).
 
 test(implied_and_consistent) :-
      reset,
