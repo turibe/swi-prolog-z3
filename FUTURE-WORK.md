@@ -5,7 +5,7 @@ Effort estimates are rough: small is a day or less, moderate a few days, large m
 
 Current support, for reference: `int`, `real` and `bool` sorts, enumerations, uninterpreted sorts and
 functions, bit vectors, arithmetic (nonlinear too, with exact irrational values in models), propositional
-logic and equality, pseudo-Boolean `atleast`/`atmost`, strings, arrays, quantifiers and IEEE floating
+logic and equality, pseudo-Boolean `atleast`/`atmost`, strings and regular expressions, arrays, quantifiers and IEEE floating
 point; unsat cores, explanations and relaxations, optimization, timeouts and interrupts; SMT-LIB2 import
 and export; algebraic datatypes; and Prolog variables in formulas, with `z3_label/1`. Still open:
 items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24, 28 and 29.
@@ -29,12 +29,13 @@ Z3 can give a decimal approximation (`Z3_get_numeral_decimal_string`) or bounds
 (`Z3_get_algebraic_number_lower` / `Z3_get_algebraic_number_upper`). Returning one of those, or a term
 such as `root(Polynomial, Index)` for the exact value, would replace the silent `'RootObject'`.
 
-### 2. A string sort and string operations (done, except regular expressions)
+### 2. A string sort and string operations (done)
 
 There is now a `string` sort, with the operations listed under Reserved names in the README
 (`str_len`, `str_concat`, `str_contains`, ...). Strings are passed by code point, so non-ASCII
-characters and backslashes are kept exactly. Regular expressions (`Z3_mk_re_*`, `Z3_mk_seq_in_re`)
-are still to do. What follows describes the problem as it was.
+characters and backslashes are kept exactly. Regular expressions are there too (`str_in_re`, `re_star`, ...),
+except `str.replace_re` and `str.replace_re_all`: Z3 5.4 answers `unknown` even for
+`str.replace_re("xaab", a+, "c") = "xcb"`. What follows describes the problem as it was.
 
 
 String literals are converted to Z3 strings, but there is no `string` sort, so `s:string` creates an

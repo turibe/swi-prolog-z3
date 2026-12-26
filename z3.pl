@@ -107,6 +107,8 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
 :- use_module(library(ordsets)).
 :- use_module(library(debug)).   % debug/3, for the z3(handle) topic
 
+:- reexport(z3_regex).           % z3_regex/2, which writes regular expressions in the usual notation
+
 :- use_module(z3_swi_foreign, [
                   z3_assert/2,
                   z3_declarations/2,
@@ -1440,6 +1442,24 @@ test(bvsub_no_underflow) :-
 % Strings through z3.pl's type inference.
 
 :- begin_tests(z3pl_strings, [setup(reset_globals), cleanup(free_globals)]).
+
+% matches(Pattern, Yes, No): strings that match Pattern, and strings that do not.
+matches("[a-c]+\\d?", ["a", "cab7"], ["", "7", "a77", "d"]).
+matches("(a|bc){2}|-", ["aa", "abc", "bcbc", "-"], ["a", "a-", "bc"]).
+matches("[^\\s,]*", ["", "a-b"], ["a b", "a,b", "\t"]).
+matches("a.c", ["abc", "a✓c"], ["ac", "a\nc"]).
+
+test(patterns, [forall(matches(Pattern, Yes, No))]) :-
+    z3_regex(Pattern, R),
+    forall(member(S, Yes), assertion(z3_is_implied(str_in_re(S, R), yes))),
+    forall(member(S, No), assertion(z3_is_implied(str_in_re(S, R), no))).
+
+test(regular_expressions) :-
+    z3_push(str_in_re(s, re_concat(str_to_re("a"), re_loop(re_range("0", "9"), 2)))),   % s is a string
+    z3_push(str_len(s) < 4 and str_to_int(str_substr(s, 1, 2)) = 42),
+    assertion(z3_is_implied(s = "a42")),
+    assertion(\+ z3_is_consistent(str_in_re(s, re_comp(re_all)))),
+    z3_is_consistent(str_in_re(s, re_star(re_allchar)), Answer), assertion(Answer == yes).
 
 test(string_constraints) :-
     z3_push(s:string = str_concat("ab", t)),

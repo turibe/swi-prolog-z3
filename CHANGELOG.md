@@ -1,5 +1,11 @@
 # Release notes
 
+## After 0.9.0
+
+- **Regular expressions**: `str_in_re(S, R)`, with `R` made of `str_to_re`, `re_range`, `re_star`, `re_union` and
+  others, or by `z3_regex/2` from a pattern such as `"[a-z]+-[0-9]{3}"`. The terms' names are now reserved, and
+  so is the sort name `regex`. The C code has changed: run `make`.
+
 ## 0.9.0 (not yet released)
 
 The first tagged release. The notes compare it with the code as it was in 2024.
