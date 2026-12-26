@@ -728,11 +728,10 @@ solve(L, M) :- maplist(z3_push, L), z3_model(M).
 %! z3_eval(+Expression, +CompletionFlag, -Result)
 %  Evaluates the expression in a current model. CompletionFlag is one of `true, false`.
 z3_eval(Expression, Completion, Result) :-
-    \+ is_list(Expression), !,
-    z3_eval_list([Expression], Completion, [Result]).
-z3_eval(L, C, R) :-
-    is_list(L), !,
-    z3_eval_list(L, C, R).
+    (   is_list(Expression)
+    ->  z3_eval_list(Expression, Completion, Result)
+    ;   z3_eval_list([Expression], Completion, [Result])
+    ).
 
 %! z3_eval(+Expression, -Result)
 %  Evaluates the expression in a current model, with `false` as the completion flag.
