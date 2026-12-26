@@ -340,7 +340,8 @@ translate_entry(Entry, NewEntry) :-
     NewEntry = (NK:Value).
 
 %! z3_declarations(+Handle, -List) is det.
-%  List is the constant and function declarations for Handle, as `(Name/Arity):Sort` terms.
+%  List is the constant and function declarations for Handle, as `(Name/Arity):Sort` terms, with each Sort
+%  written as in formulas, such as `int`; for a function, it is the sort of its result.
 z3_declarations(H, L) :- z3_get_declarations(H, LG), maplist(translate_entry, LG, L).
 
 %! z3_enum_declarations(+Handle, -List)
@@ -1207,10 +1208,11 @@ test(repeated_objects_and_gc) :-
 :- end_tests(object_blobs).
 
 % z3_finalize_memory/0 frees memory every Z3 context needs, so it refuses while any exists.
-% (z3.pl, loaded by the test suite, keeps a global handle, so finalizing always refuses here;
-% make leaks exercises the successful case.)
+% (These tests keep a handle, so that finalizing always refuses here, also if z3.pl, which has a global
+% handle, is not loaded; make leaks exercises the successful case.)
 
-:- begin_tests(finalize_memory).
+:- begin_tests(finalize_memory, [setup(( z3_new_handle(H), nb_setval(finalize_memory_handle, H) )),
+                                 cleanup(( nb_getval(finalize_memory_handle, H), z3_free_handle(H) ))]).
 
 live_handles(N) :-
     catch(z3_swi_foreign:z3_finalize_memory, error(permission_error(finalize, z3_memory, live_handles(N)), _), true),
@@ -1693,7 +1695,7 @@ test(other_sorts, [forall(array_sort_model(Formulas, Name, Expected))]) :-
 test(declarations, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]) :-
     z3_declare_function(H, d, array(int, array(int, real))),
     z3_declarations(H, Ds),
-    assertion(Ds == [(d/0):array('Int', array('Int', 'Real'))]).
+    assertion(Ds == [(d/0):array(int, array(int, real))]).
 
 % Simplified terms keep the Prolog names, so they can be asserted again.
 test(simplify, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]) :-
@@ -2118,8 +2120,6 @@ test(enumeration_declared, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]
     z3_enum_declarations(H, Es),
     assertion(memberchk((light/0):shade, Es)),
     assertion(memberchk((dark/0):shade, Es)),
-    z3_utils:z3_enum_declarations_assoc(H, Map),
-    assertion(get_assoc(dark/0, Map, shade)),
     forall(member(F, Fs), z3_assert(H, F)),
     z3_check(H, l_true).
 

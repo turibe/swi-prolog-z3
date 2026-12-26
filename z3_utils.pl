@@ -12,6 +12,8 @@
               z3_declare_types_for_symbols/3,
               z3_enum_declarations_assoc/2,
               z3_datatype_declarations_assoc/2,
+              add_datatype_declarations/3,
+              check_enum_values/1,
               z3_expand_term/2                 % +formula, -formula   Transforms terms before giving them to the C API
           ]).
 
@@ -28,6 +30,7 @@ Utilities shared by z3.pl and stateful_repl.pl
 :- use_module(type_inference, [
                   typecheck/4,
                   mappable_symbol/1,
+                  builtin_constant/1,
                   algebraic_value/1,
                   quantifier/3
                   ]).
@@ -193,9 +196,23 @@ add_enums([_ | Rest], Min, Mout) :-          % a datatype's other functions (see
 %  Map is a typechecking (assoc) map with the functions of Handle's datatypes (enumeration values,
 %  constructors, recognizers and accessors), as z3_datatype_declarations/2 gives them.
 z3_datatype_declarations_assoc(H, Map) :-
-    z3_datatype_declarations(H, Ds),
     empty_assoc(Empty),
-    foldl([Key:Type, M0, M]>>put_assoc(Key, M0, Type, M), Ds, Empty, Map).
+    add_datatype_declarations(H, Empty, Map).
+
+%! add_datatype_declarations(+Handle, +Map0, -Map) is det.
+%  Map is the typechecking map Map0 with the functions of Handle's datatypes added.
+add_datatype_declarations(H, Map0, Map) :-
+    z3_datatype_declarations(H, Ds),
+    foldl([Key:Type, M0, M]>>put_assoc(Key, M0, Type, M), Ds, Map0, Map).
+
+%! check_enum_values(+Values) is det.
+%  Raises a `permission_error` if one of Values, for a new enumeration sort, is a built-in constant such as
+%  `true`.
+check_enum_values(Values) :-
+    (   is_list(Values), member(V, Values), atom(V), builtin_constant(V)
+    ->  permission_error(declare, constant, V)
+    ;   true
+    ).
 
 %! z3_enum_declarations_assoc(+Handle, -Map)
 %  Creates a typechecking (assoc) map with Handle's current enum declarations.
@@ -242,6 +259,12 @@ test(declare_lambda, [true(X==uninterpreted)]) :-
     z3_new_handle(H),
     z3_declare(H, f/1, lambda([X], real)),
     z3_free_handle(H).
+
+% With an enumeration sort that comes from a script.
+test(enum_declarations_assoc, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]) :-
+    z3_parse_smtlib2(H, "(declare-datatypes ((shade 0)) (((light) (dark)))) (declare-const s shade) (assert (= s dark))", _, _),
+    z3_enum_declarations_assoc(H, Map),
+    assertion(get_assoc(dark/0, Map, shade)).
 
 test(expand) :-
     z3_expand_term(isoneof(x,a,b), or(x=a,x=b)).

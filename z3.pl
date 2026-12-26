@@ -92,6 +92,8 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
                   z3_declare_types_for_symbols/3,
                   z3_enum_declarations_assoc/2,
                   z3_datatype_declarations_assoc/2,
+                  add_datatype_declarations/3,
+                  check_enum_values/1,
                   z3_expand_term/2
                   ]
              ).
@@ -190,9 +192,10 @@ reset_globals :-
 %! z3_declare_enum(+EnumName,+ValueList)
 %  Declares the given enum type, as ranging over the given list of values. This is not undone by
 %  backtracking; z3_reset/0 clears it. Declaring it again with the same values, in any order, does
-%  nothing, so code that declares its enums can run more than once; with other values, it raises a
-%  `permission_error`.
-z3_declare_enum(N,V) :- get_global_handle(H),
+%  nothing, so code that declares its enums can run more than once; with other values, or with a built-in
+%  constant such as `true` as a value, it raises a `permission_error`.
+z3_declare_enum(N,V) :- check_enum_values(V),
+                        get_global_handle(H),
                         z3_declare_enum(H,N,V),
                         add_datatype_functions_to_type_map(H).
 
@@ -237,10 +240,8 @@ datatype_function_name(C, Name) :-
 % Adds the functions of the datatypes (and enumerations) of H to the current type map, which
 % otherwise only gets them at the first push of a query.
 add_datatype_functions_to_type_map(H) :-
-    z3_datatype_declarations_assoc(H, New),
     get_type_inference_map(Map0),
-    assoc_to_list(New, Pairs),
-    foldl([K-V, M0, M]>>put_assoc(K, M0, V, M), Pairs, Map0, Map),
+    add_datatype_declarations(H, Map0, Map),
     set_type_inference_map(Map).
 
 %! z3_datatypes(-Datatypes) is det.
@@ -256,7 +257,8 @@ z3_enum_declarations(D) :- get_global_handle(H),
                            z3_enum_declarations(H, D).
 
 %! z3_declarations(-DeclList) is det.
-%  DeclList is the current declarations of constants and functions, as `(Name/Arity):Sort` terms.
+%  DeclList is the current declarations of constants and functions, as `(Name/Arity):Sort` terms, with each
+%  Sort written as in formulas, such as `int`; for a function, it is the sort of its result.
 z3_declarations(D) :- get_global_handle(H),
                       z3_declarations(H, D).
 
@@ -345,6 +347,27 @@ popn(Numpops) :- get_global_handle(S),
 findall_undone(Template, Goal, Results) :-
     call_cleanup(findall(Template, Goal, Found), resolve_solver_depth(_)),
     Results = Found.
+
+% findall_in_new_solver(+Milliseconds, ?Template, :Goal, -Results): findall/3, with a new handle as the global
+% one while Goal runs, limited to Milliseconds for each check. What Goal pushes and declares, enumerations
+% included, is gone afterwards, and does not mix with what was there before. For stateful_repl.pl.
+:- meta_predicate findall_in_new_solver(+, ?, 0, -).
+
+findall_in_new_solver(Ms, Template, Goal, Results) :-
+    empty_assoc(Empty),
+    ( get_global_handle(H) -> Old = handle(H) ; Old = none ),
+    setup_call_cleanup(( z3_new_handle(New), nb_setval(global_handle, New) ),
+                       findall(Template,
+                               ( z3_set_timeout(New, Ms),
+                                 b_setval(solver_depth, 0),         % these two are undone by findall/3
+                                 set_type_inference_map(Empty),
+                                 Goal ),
+                               Found),
+                       ( restore_global_handle(Old), z3_free_handle(New) )),
+    Results = Found.
+
+restore_global_handle(handle(H)) :- nb_setval(global_handle, H).
+restore_global_handle(none) :- nb_delete(global_handle).
 
 %% user-visible:
 
@@ -1782,15 +1805,15 @@ test(inferred_types) :-
     z3_reset,
     z3_push(select(store(c, 1, 2.5), i) > 2.0),
     z3_declarations(Ds),
-    assertion(memberchk((c/0):array('Int', 'Real'), Ds)),
-    assertion(memberchk((i/0):'Int', Ds)).
+    assertion(memberchk((c/0):array(int, real), Ds)),
+    assertion(memberchk((i/0):int, Ds)).
 
 % An array whose element type is never determined gets an uninterpreted element sort.
 test(unknown_element_sort) :-
     z3_reset,
     z3_push(a:array(int, _) = b),
     z3_declarations(Ds),
-    assertion(memberchk((a/0):array('Int', uninterpreted), Ds)).
+    assertion(memberchk((a/0):array(int, uninterpreted), Ds)).
 
 test(type_error) :-
     z3_reset,
@@ -2090,7 +2113,7 @@ test(inferred_sort) :-
     assertion(As == [forall([x:int], f(x) * 0 = x * 0)]),
     z3_declarations(Ds),
     assertion(\+ memberchk((x/0):_, Ds)),                   % the bound x is not a constant
-    assertion(memberchk((f/1):'Int', Ds)).
+    assertion(memberchk((f/1):int, Ds)).
 
 test(implied) :-
     z3_reset,
@@ -2109,7 +2132,7 @@ test(shadowing) :-
     z3_push(x:bool),
     z3_push(forall([x:int], x * 0 = 0), _),
     z3_declarations(Ds),
-    assertion(memberchk((x/0):'Bool', Ds)),
+    assertion(memberchk((x/0):bool, Ds)),
     assertion(z3_is_implied(x)).
 
 test(type_error_in_body) :-

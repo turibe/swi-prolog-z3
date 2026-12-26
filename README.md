@@ -129,8 +129,10 @@ M = model{constants:[a=2, b=0], functions:[]}.
 Unit tests can be run from the PL prompt with `?- run_tests.` , or with `make test`, which rebuilds the library if needed and then runs
 
 ```bash
-swipl -g run_tests -t halt z3.pl stateful_repl.pl z3_swi_foreign.pl
+swipl -g "set_test_options([output(on_failure)]), run_tests" -t halt z3.pl stateful_repl.pl z3_swi_foreign.pl
 ```
+
+The option hides the expected error messages of tests that pass.
 
 On macOS, `make leaks` checks the C code for memory leaks. It runs a workload that exercises most of
 `z3_swi_foreign.c` (`test/leaks.pl`) under macOS's `leaks` tool, and fails if any leaked block was
@@ -293,6 +295,7 @@ for example after a timeout), `F` is added, with a warning. `z3_help/0` lists th
 
 - Adding and asking:
   - `add(+F)`: add formula `F`.
+  - `declare_enum(+Name, +Values)`: declare an enumeration sort, kept until `reset/0`.
   - `implied(+F)` (or `implies/1`): `F` follows from the formulas added so far.
   - `consistent(+F)`: `F` is consistent with them. Like `implied/1`, it fails if Z3 cannot decide.
   - `model(-M)`: a model of the formulas added so far.
@@ -311,9 +314,8 @@ for example after a timeout), `F` is added, with a warning. `z3_help/0` lists th
   - `relax(+Fs, -Kept)`: a maximal subset of `Fs` consistent with them, preferring earlier formulas;
   - `optimize(+Objectives, -M)`: a model that is best for `Objectives` (see Optimization).
 
-  These use `z3.pl` (`z3_unsat_core/2` and so on), with the formulas added so far pushed first. They
-  run inside `findall/3`, so `z3.pl`'s own formulas are unaffected, but don't call them while you
-  have `z3.pl` formulas pushed in the same query.
+  These use `z3.pl` (`z3_unsat_core/2` and so on), in a solver of their own with the formulas added so far, so
+  `z3.pl`'s own formulas and declarations are unaffected.
 - Sessions: `save_formulas(+File)` saves the formulas added so far, and `add_formulas(+File)` adds
   the formulas saved in `File`.
 
@@ -346,6 +348,7 @@ z3_declare_enum(+enum_name, +values_list)
 For example, `z3_declare_enum(fruit, [apple, banana, pear])`.
 Declaring one again with the same values does nothing; with other values, it raises a `permission_error`.
 The associated declarations can be listed with `z3_enum_declarations`.
+In the stateful REPL, use `declare_enum(fruit, [apple, banana, pear])` instead.
 To clear them, we must reset the entire Z3 context,
 with `z3_reset_context` (low-level), `z3_reset` (for `z3.pl`), or `reset` (for `stateful_repl.pl`).
 
