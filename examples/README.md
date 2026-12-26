@@ -74,7 +74,7 @@ for e in strings:string_examples arrays:array_examples algebraic_numbers:algebra
          floating_point:floating_point_examples optimization:optimization_examples \
          quantifiers:quantifier_examples explanations:explanation_examples \
          timeouts:timeout_examples attributed_variables:attributed_variable_examples \
-         datatypes:datatype_examples sudoku:sudoku_examples knights_knaves:knights_knaves \
+         datatypes:datatype_examples regular_expressions:regex_examples sudoku:sudoku_examples knights_knaves:knights_knaves \
          bit_tricks:bit_tricks \
          einstein:einstein; do
   swipl -g "use_module(examples/${e%%:*}), run_tests(${e#*:})" -t halt
@@ -88,6 +88,7 @@ done
 | File | What it shows | Tests | Time |
 |---|---|---|---|
 | [`strings.pl`](strings.pl) | Solving for strings: a password, a word equation, splitting an email address, digits, Unicode, lexicographic order | `string_examples` | 0.4 s |
+| [`regular_expressions.pl`](regular_expressions.pl) | Regular expressions: a serial number, a date that does not exist, a password, whether two match the same strings, overlapping routes | `regex_examples` | 0.4 s |
 | [`arrays.pl`](arrays.pl) | Finding arrays, swapping elements, which stores commute, a lookup table, a matrix as an array of arrays | `array_examples` | 0.3 s |
 | [`algebraic_numbers.pl`](algebraic_numbers.pl) | Irrational solutions, given exactly: the golden ratio, square and cube roots, a root that cannot be written with radicals | `algebraic_examples` | 0.2 s |
 | [`floating_point.pl`](floating_point.pl) | IEEE floating point: `0.1 + 0.2`, NaN, rounding modes, associativity, summation order, an overflowing midpoint, `sqrt(x * x)` | `floating_point_examples` | 3 s |

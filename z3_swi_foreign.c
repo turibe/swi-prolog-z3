@@ -1494,7 +1494,7 @@ static int datatype_term(Z3_context ctx, Z3_sort s, term_t term) {
 static bool builtin_sort_name(const char *name) {
   static const char *names[] = {"bool", "boolean", "int", "integer", "real", "string", "float", "double",
                                 "float16", "float32", "float64", "float128", "roundingmode",
-                                "array", "bv", "fp", "uninterpreted", NULL};
+                                "regex", "array", "bv", "fp", "uninterpreted", NULL};
   for (int i = 0; names[i] != NULL; i++) if (strcmp(names[i], name) == 0) return true;
   return false;
 }
@@ -2216,7 +2216,7 @@ static int algebraic_to_term(const Z3_context ctx, Z3_ast ast, term_t term) {
     && PL_unify(term, result);
 }
 
-// A sort as written in formulas (see mk_sort): int, real, bool, string, bv(N), array(I, V), or the
+// A sort as written in formulas (see mk_sort): int, real, bool, string, regex, bv(N), array(I, V), or the
 // sort's name for enumeration and uninterpreted sorts.
 static int prolog_sort_term(Z3_context ctx, Z3_sort sort, term_t term) {
   switch (Z3_get_sort_kind(ctx, sort)) {
@@ -2238,6 +2238,9 @@ static int prolog_sort_term(Z3_context ctx, Z3_sort sort, term_t term) {
   }
   default:
     if (Z3_is_string_sort(ctx, sort)) return PL_put_atom_chars(term, "string");
+    if (Z3_is_re_sort(ctx, sort) && Z3_is_string_sort(ctx, Z3_get_re_sort_basis(ctx, sort))) {
+      return PL_put_atom_chars(term, "regex");
+    }
     return PL_put_atom_chars(term, Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, sort)));
   }
 }
@@ -2260,6 +2263,21 @@ static const char *string_operation_name(Z3_decl_kind kind) {
   case Z3_OP_STRING_LE:    return "str_le";
   case Z3_OP_STR_TO_INT:   return "str_to_int";
   case Z3_OP_INT_TO_STR:   return "int_to_str";
+  // Regular expressions: Z3 prints str.in_re, re.++ and so on.
+  case Z3_OP_SEQ_IN_RE:    return "str_in_re";
+  case Z3_OP_SEQ_TO_RE:    return "str_to_re";
+  case Z3_OP_RE_PLUS:      return "re_plus";
+  case Z3_OP_RE_STAR:      return "re_star";
+  case Z3_OP_RE_OPTION:    return "re_opt";
+  case Z3_OP_RE_CONCAT:    return "re_concat";
+  case Z3_OP_RE_UNION:     return "re_union";
+  case Z3_OP_RE_RANGE:     return "re_range";
+  case Z3_OP_RE_DIFF:      return "re_diff";
+  case Z3_OP_RE_INTERSECT: return "re_inter";
+  case Z3_OP_RE_COMPLEMENT: return "re_comp";
+  case Z3_OP_RE_EMPTY_SET: return "re_none";
+  case Z3_OP_RE_FULL_SET:  return "re_all";
+  case Z3_OP_RE_FULL_CHAR_SET: return "re_allchar";
   case Z3_OP_TO_REAL:      return "int2real";   // Z3: to_real
   case Z3_OP_TO_INT:       return "real2int";   // Z3: to_int
   case Z3_OP_ITE:          return "ite";        // Z3: if
@@ -2409,6 +2427,37 @@ static int bv_parametric_to_term(const Z3_context ctx, Z3_func_decl decl, unsign
   term_t result = PL_new_term_ref();
   return PL_put_term(args + num_params, subterms)
     && PL_cons_functor_v(result, PL_new_functor(PL_new_atom(name), num_params + 1), args)
+    && PL_unify(term, result);
+}
+
+/*
+  A repetition, whose bounds are parameters in Z3, as accepted by term_to_ast: re_loop(R, Low, High), or
+  re_loop(R, Low) for at least Low times. Z3's (_ re.^ N) is re_loop(R, N, N). subterms has the converted R.
+  Returns -1 if decl is not a repetition.
+*/
+static int re_loop_to_term(const Z3_context ctx, Z3_func_decl decl, unsigned arity,
+                           term_t subterms, term_t term) {
+  Z3_decl_kind kind = Z3_get_decl_kind(ctx, decl);
+  if ((kind != Z3_OP_RE_LOOP && kind != Z3_OP_RE_POWER) || arity != 1) return -1;
+  unsigned num_params = Z3_get_decl_num_parameters(ctx, decl);
+  if (num_params < 1 || num_params > 2) return -1;
+  int bounds[2];
+  for (unsigned i = 0; i < num_params; i++) {
+    if (Z3_get_decl_parameter_kind(ctx, decl, i) != Z3_PARAMETER_INT) return -1;
+    bounds[i] = Z3_get_decl_int_parameter(ctx, decl, i);
+  }
+  if (kind == Z3_OP_RE_POWER) {
+    bounds[1] = bounds[0];
+    num_params = 2;
+  }
+  // SMT-LIB allows Low > High, which matches nothing; re_loop does not.
+  if (num_params == 2 && bounds[0] > bounds[1]) return PL_unify_atom_chars(term, "re_none");
+  term_t args = PL_new_term_refs(3), result = PL_new_term_ref();
+  if (!PL_put_term(args, subterms)) return FALSE;
+  for (unsigned i = 0; i < num_params; i++) {
+    if (!PL_put_integer(args + 1 + i, bounds[i])) return FALSE;
+  }
+  return PL_cons_functor_v(result, PL_new_functor(PL_new_atom("re_loop"), num_params + 1), args)
     && PL_unify(term, result);
 }
 
@@ -2666,6 +2715,8 @@ static foreign_t ast_to_term_scoped(const Z3_context ctx, Z3_ast ast, term_t ter
     }
     int bv_op = bv_parametric_to_term(ctx, decl, arity, subterms, term);
     if (bv_op != -1) return bv_op;
+    int loop = re_loop_to_term(ctx, decl, arity, subterms, term);
+    if (loop != -1) return loop;
     // int2bv(Width, N) and bv2int(BV, Signed), as accepted by term_to_ast: Z3's int2bv has the width
     // as a parameter, not an argument, and its bv2int is unsigned.
     if (Z3_get_decl_kind(ctx, decl) == Z3_OP_INT2BV && arity == 1) {
@@ -3761,6 +3812,9 @@ Z3_sort mk_sort(handle h, term_t expression) {
     if (strcmp(name_string, "string") == 0) {
       return h->string_sort;
     }
+    if (strcmp(name_string, "regex") == 0) { // regular expressions over strings
+      return Z3_mk_re_sort(ctx, h->string_sort);
+    }
     // IEEE floating point (see also fp(Ebits, Sbits) below), and the sort of rounding modes:
     if (strcmp(name_string, "float16") == 0)  return Z3_mk_fpa_sort_16(ctx);
     if (strcmp(name_string, "float32") == 0)  return Z3_mk_fpa_sort_32(ctx);
@@ -4104,6 +4158,50 @@ static Z3_ast compound_to_ast(const handle h, decl_map declaration_map, const ch
   else if (strcmp(name_string, "int_to_str") == 0) { // "" for negative numbers
     CHECK_ARITY(name_string, 1, arity);
     result = Z3_mk_int_to_str(ctx, subterms[0]);
+  }
+  else if (strcmp(name_string, "str_in_re") == 0) { // (s, regex): the whole of s matches
+    CHECK_ARITY(name_string, 2, arity);
+    result = Z3_mk_seq_in_re(ctx, subterms[0], subterms[1]);
+  }
+  else if (strcmp(name_string, "str_to_re") == 0) { // matches exactly that string
+    CHECK_ARITY(name_string, 1, arity);
+    result = Z3_mk_seq_to_re(ctx, subterms[0]);
+  }
+  else if (strcmp(name_string, "re_range") == 0) { // the characters between two strings of length 1
+    CHECK_ARITY(name_string, 2, arity);
+    result = Z3_mk_re_range(ctx, subterms[0], subterms[1]);
+  }
+  else if (strcmp(name_string, "re_star") == 0) {
+    CHECK_ARITY(name_string, 1, arity);
+    result = Z3_mk_re_star(ctx, subterms[0]);
+  }
+  else if (strcmp(name_string, "re_plus") == 0) {
+    CHECK_ARITY(name_string, 1, arity);
+    result = Z3_mk_re_plus(ctx, subterms[0]);
+  }
+  else if (strcmp(name_string, "re_opt") == 0) {
+    CHECK_ARITY(name_string, 1, arity);
+    result = Z3_mk_re_option(ctx, subterms[0]);
+  }
+  else if (strcmp(name_string, "re_comp") == 0) {
+    CHECK_ARITY(name_string, 1, arity);
+    result = Z3_mk_re_complement(ctx, subterms[0]);
+  }
+  else if (strcmp(name_string, "re_diff") == 0) {
+    CHECK_ARITY(name_string, 2, arity);
+    result = Z3_mk_re_diff(ctx, subterms[0], subterms[1]);
+  }
+  else if (strcmp(name_string, "re_concat") == 0) {
+    if (arity < 1) return NULL;
+    result = arity == 1 ? subterms[0] : Z3_mk_re_concat(ctx, (unsigned) arity, subterms);
+  }
+  else if (strcmp(name_string, "re_union") == 0) {
+    if (arity < 1) return NULL;
+    result = arity == 1 ? subterms[0] : Z3_mk_re_union(ctx, (unsigned) arity, subterms);
+  }
+  else if (strcmp(name_string, "re_inter") == 0) {
+    if (arity < 1) return NULL;
+    result = arity == 1 ? subterms[0] : Z3_mk_re_intersect(ctx, (unsigned) arity, subterms);
   }
   else if (strcmp(name_string, "divides") == 0) {
     CHECK_ARITY(name_string, 2, arity);
@@ -4700,6 +4798,10 @@ Z3_ast term_to_ast(const handle h, decl_map declaration_map, const term_t formul
     if (strcmp(atom_string, "rtp") == 0) return Z3_mk_fpa_rtp(ctx);
     if (strcmp(atom_string, "rtn") == 0) return Z3_mk_fpa_rtn(ctx);
     if (strcmp(atom_string, "rtz") == 0) return Z3_mk_fpa_rtz(ctx);
+    // Regular expressions: any one character, any string, and no string.
+    if (strcmp(atom_string, "re_allchar") == 0) return Z3_mk_re_allchar(ctx, Z3_mk_re_sort(ctx, h->string_sort));
+    if (strcmp(atom_string, "re_all") == 0) return Z3_mk_re_full(ctx, Z3_mk_re_sort(ctx, h->string_sort));
+    if (strcmp(atom_string, "re_none") == 0) return Z3_mk_re_empty(ctx, Z3_mk_re_sort(ctx, h->string_sort));
     DEBUG("term_to_ast, atom %s\n", atom_string);
 
     Z3_ast bound = bound_variable(h, formula);
@@ -5069,6 +5171,29 @@ Z3_ast term_to_ast(const handle h, decl_map declaration_map, const term_t formul
         return NULL;
       }
       return keep_ast(mk_with_bits(ctx, bits, arg));
+    }
+
+    if (strcmp(name_string, "re_loop") == 0) { // (R, Low, High), or (R, Low): at least Low times
+      if (arity != 2) CHECK_ARITY(name_string, 3, arity);
+      term_t args = PL_new_term_refs(3);
+      int low, high = 0;
+      for (size_t i = 0; i < arity; i++) {
+        if (!PL_get_arg(i + 1, formula, args + i)) return NULL;
+      }
+      if (!PL_get_integer(args + 1, &low) || low < 0
+          || (arity == 3 && (!PL_get_integer(args + 2, &high) || high < low))) {
+        ERROR("re_loop(R, Low, High) needs integers 0 =< Low =< High\n");
+        return NULL;
+      }
+      Z3_ast arg = term_to_ast(h, declaration_map, args);
+      if (arg == NULL) return NULL;
+      if (!Z3_is_re_sort(ctx, Z3_get_sort(ctx, arg))) {
+        ERROR("First argument to re_loop should be a regular expression\n");
+        return NULL;
+      }
+      // Z3_mk_re_loop takes an upper bound of 0 as no bound; no repetitions leave the empty string.
+      if (arity == 3 && high == 0) return Z3_mk_seq_to_re(ctx, Z3_mk_string(ctx, ""));
+      return Z3_mk_re_loop(ctx, arg, low, high);
     }
 
     if (strcmp(name_string, "extract") == 0) {
