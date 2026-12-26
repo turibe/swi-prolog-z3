@@ -5,10 +5,10 @@ Effort estimates are rough: small is a day or less, moderate a few days, large m
 
 Current support, for reference: `int`, `real` and `bool` sorts, enumerations, uninterpreted sorts and
 functions, bit vectors, arithmetic (nonlinear too, with exact irrational values in models), propositional
-logic and equality, pseudo-Boolean `atleast`/`atmost`, strings, arrays, quantifiers and IEEE floating
+logic and equality, pseudo-Boolean `atleast`/`atmost`, strings and regular expressions, arrays, quantifiers and IEEE floating
 point; unsat cores, explanations and relaxations, optimization, timeouts and interrupts; SMT-LIB2 import
 and export; algebraic datatypes; and Prolog variables in formulas, with `z3_label/1`. Still open:
-items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24, 28 and 29.
+items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24, 28, 29 and 30.
 
 ## Gaps in what is already there
 
@@ -29,12 +29,13 @@ Z3 can give a decimal approximation (`Z3_get_numeral_decimal_string`) or bounds
 (`Z3_get_algebraic_number_lower` / `Z3_get_algebraic_number_upper`). Returning one of those, or a term
 such as `root(Polynomial, Index)` for the exact value, would replace the silent `'RootObject'`.
 
-### 2. A string sort and string operations (done, except regular expressions)
+### 2. A string sort and string operations (done)
 
 There is now a `string` sort, with the operations listed under Reserved names in the README
 (`str_len`, `str_concat`, `str_contains`, ...). Strings are passed by code point, so non-ASCII
-characters and backslashes are kept exactly. Regular expressions (`Z3_mk_re_*`, `Z3_mk_seq_in_re`)
-are still to do. What follows describes the problem as it was.
+characters and backslashes are kept exactly. Regular expressions are there too (`str_in_re`, `re_star`, ...),
+except `str.replace_re` and `str.replace_re_all`: Z3 5.4 answers `unknown` even for
+`str.replace_re("xaab", a+, "c") = "xcb"`. What follows describes the problem as it was.
 
 
 String literals are converted to Z3 strings, but there is no `string` sort, so `s:string` creates an
@@ -276,6 +277,26 @@ term such as `f(T) + f(T)`, nested, takes time exponential in its depth, althoug
 `T` once. The conversions in `z3_swi_foreign.c` could remember the subterms they have converted. Type
 inference and the other passes over a formula in Prolog would need the same.
 
+## Found while writing the uninterpreted functions examples
+
+### 30. Annotating a compound term's sort twice (small)
+
+A compound term can have only one sort annotation. A second one is a type error, even if the two agree:
+
+```prolog
+?- z3_push((f(a:int):int):int = 1, Status).
+ERROR: The C wrapper can only handle atoms on the lhs of ":", got f(a):int
+...
+Status = l_type_error.
+```
+
+`f(a:int):int = 1` works, and so does `(a:int):int = 1`, where the term is an atom. Nobody would write this by
+hand, but it happens easily when Prolog predicates build a formula, each annotating the terms it is given:
+`examples/uninterpreted_functions.pl` first failed because of it, and now annotates each term once. Type
+inference accepts the term, and passes the inner annotation on to the C code, which rejects it. Nested
+annotations that agree could be collapsed into one before that; those that disagree, as in
+`(f(a:int):int):real`, should stay a type error.
+
 ## Releases
 
 ### 29. Tag and publish release 0.9.0 (small)
@@ -297,6 +318,6 @@ programs. Settle it before 1.0.0.
 
 29 first, once its pull requests are merged. Then:
 
-Parametric datatypes (a leftover of 6) when needed; 11 when independent queries on shared declarations are
+30, which is small; parametric datatypes (a leftover of 6) when needed; 11 when independent queries on shared declarations are
 needed; 28 if formulas that repeat large subterms turn out to be common; and 13 when SWI-Prolog's `undo/1` is
 fixed.

@@ -2,10 +2,10 @@
 
 Code to use Z3 as a constraint solver inside SWI Prolog, for a CLP(CC) implementation.
 Supports much of Z3: propositional logic, equality, integer and real arithmetic (nonlinear too, with
-exact irrational values in models), bit vectors, IEEE floating point, strings, arrays, uninterpreted
-functions and sorts, enumeration sorts, algebraic datatypes, and quantifiers; and finding unsat cores,
-minimal explanations and relaxations of conflicting constraints, optimization, timeouts, and SMT-LIB2
-import and export. Not yet supported: regular expressions (see [FUTURE-WORK.md](FUTURE-WORK.md)).
+exact irrational values in models), bit vectors, IEEE floating point, strings and regular
+expressions, arrays, uninterpreted functions and sorts, enumeration sorts, algebraic datatypes, and
+quantifiers; and finding unsat cores, minimal explanations and relaxations of conflicting constraints, optimization, timeouts, and SMT-LIB2
+import and export. [FUTURE-WORK.md](FUTURE-WORK.md) lists what could come next, and
 [CHANGELOG.md](CHANGELOG.md) has the release notes.
 
 With the high-level API in `z3.pl`, Z3 works like a Prolog constraint solver: each formula is added to
@@ -468,6 +468,51 @@ indices 1 and 2 are constrained.)
 and a matrix as an array of arrays. Run it with
 `./examples/arrays.pl`.
 
+### Regular expressions
+
+`str_in_re(S, R)` says that the **whole** of the string `S` matches the regular expression `R`. Z3 can find
+strings that match, or prove that there are none:
+
+```prolog
+?- z3_push(str_in_re(s:string, re_plus(re_range("0", "9")))), z3_push(str_len(s) = 3), z3_model(M).
+M = model{constants:[s="000"], functions:[]}.
+
+?- z3_is_implied(implies(str_in_re(s:string, re_plus(str_to_re("ab"))), str_prefixof("a", s))).
+true.
+```
+
+Regular expressions have the sort `regex`, and are made of these terms, named as in SMT-LIB:
+
+- `str_to_re("text")` matches that text, `re_range("a", "z")` one character in a range, `re_allchar` any one
+  character (a newline too), `re_all` any string, and `re_none` nothing.
+- `re_concat(R1, R2, ...)` is one after the other, `re_union(R1, R2, ...)` any of them, and
+  `re_inter(R1, R2, ...)` all of them at once.
+- `re_star(R)` is zero or more times, `re_plus(R)` one or more, `re_opt(R)` at most one,
+  `re_loop(R, Low, High)` from `Low` to `High` times, and `re_loop(R, Low)` at least `Low`.
+- `re_comp(R)` matches what `R` does not, and `re_diff(R1, R2)` what `R1` matches and `R2` does not.
+
+`z3_regex(Pattern, R)` makes such a term from a pattern in the usual notation:
+
+```prolog
+?- z3_regex("[a-z]+-[0-9]{3}", R).
+R = re_concat(re_plus(re_range("a", "z")), str_to_re("-"), re_loop(re_range("0", "9"), 3, 3)).
+```
+
+It takes `.`, `[...]`, `[^...]`, `(...)`, `(?:...)`, `|`, `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`, the classes `\\d`, `\\w`, `\\s`,
+`\\D`, `\\W` and `\\S` (ASCII only), and `\\` before a special character (each backslash is doubled in a Prolog
+string, as here). Anything else, such as a back reference or lookahead, is a `syntax_error` with its position.
+A pattern has to match the whole string: `^` at its start and `$` at its end are allowed, but change nothing. To
+look for `R` anywhere, use `re_concat(re_all, R, re_all)`.
+
+A range whose bounds are not single characters, or are the wrong way around, matches nothing. Together with
+other constraints on the same strings, a question can take long, or be undecided: set a timeout. That holds
+above all for constants of sort `regex`, which Z3 seldom solves for. SMT-LIB's `str.replace_re` and
+`str.replace_re_all` are left out, since Z3 5.4 does not work out their results, even for known strings.
+
+[examples/regular_expressions.pl](examples/regular_expressions.pl) has worked examples: a serial number, a date
+that does not exist, a password, comparing regular expressions, and overlapping routes. Run it with
+`./examples/regular_expressions.pl`.
+
 ### Quantifiers
 
 `forall(Vars, Body)` and `exists(Vars, Body)` quantify over `Vars`, a list of names, each optionally with a
@@ -596,13 +641,16 @@ constants or functions (with the arities shown, where they matter).
   - `mk_rational/2`, a rational from a numerator and a denominator;
   - `fp_value/2`, a floating-point constant;
   - `isoneof/N` and `alldifferent/N`, macros (see above).
-- Constants: `true`, `false`, and the rounding modes `rne`, `rna`, `rtp`, `rtn`, `rtz`.
+- Constants: `true`, `false`, and the rounding modes `rne`, `rna`, `rtp`, `rtn`, `rtz`; and
+  `re_allchar`, `re_all` and `re_none`.
 - Declared datatypes' constructors, recognizers (`is_C`) and field accessors, once declared.
 - Sort names, in `Term:Sort` and declarations: `int` or `integer`, `real`, `bool` or `boolean`, `bv(N)`,
-  `string`, `array(IndexSort, ValueSort)`, `float16`, `float32`, `float64`, `float128`, `fp(Ebits, Sbits)`,
+  `string`, `regex`, `array(IndexSort, ValueSort)`, `float16`, `float32`, `float64`, `float128`, `fp(Ebits, Sbits)`,
   `roundingmode`, and the names of declared enumeration sorts. `float` and `double` are errors (they
   used to mean `real`).
   Any other atom names an uninterpreted sort.
+  [examples/uninterpreted_functions.pl](examples/uninterpreted_functions.pl) has worked examples of
+  uninterpreted sorts and functions. Run it with `./examples/uninterpreted_functions.pl`.
 - Logic: `and`, `or`, `not`, `implies`, `iff`, `xor`, `ite`, and the operators `,`, `;`, `->`, `<=>`.
 - Equality and comparison: `=`, `==`, `equal`, `equals`, `<>`, `distinct`, `<`, `>`, `=<`, `>=`,
   `leq`, `geq`, `between`.
@@ -621,6 +669,9 @@ constants or functions (with the arities shown, where they matter).
   `str_to_int/1` (-1 unless all digits), `int_to_str/1` ("" for negative numbers).
   [examples/strings.pl](examples/strings.pl) has worked examples: a password, a word equation, splitting an
   email address, digits, Unicode and lexicographic order.
+- Regular expressions (see above): `str_in_re/2`, `str_to_re/1`, `re_range/2`, `re_allchar`, `re_all`, `re_none`,
+  `re_concat/N`, `re_union/N`, `re_inter/N`, `re_star/1`, `re_plus/1`, `re_opt/1`, `re_loop/2`, `re_loop/3`,
+  `re_comp/1`, `re_diff/2`.
 - Floating point (see above): `fp_add`, `fp_sub`, `fp_mul`, `fp_div`, `fp_fma`, `fp_sqrt`, `fp_rem`,
   `fp_round_to_integral`, `fp_abs`, `fp_neg`, `fp_min`, `fp_max`, `fp_eq`, `fp_lt`, `fp_leq`, `fp_gt`,
   `fp_geq`, `fp_is_nan`, `fp_is_infinite`, `fp_is_zero`, `fp_is_normal`, `fp_is_subnormal`,

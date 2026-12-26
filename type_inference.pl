@@ -7,7 +7,7 @@
               typecheck_formula_list/3, % convenience
               typecheck_to_list/3, % convenience
               mappable_symbol/1, % true if arg is not a pre-declared atom or function symbol
-              builtin_constant/1, % builtin_constant(?Name): true, false and the rounding modes
+              builtin_constant/1, % builtin_constant(?Name): true, false, the rounding modes, re_all and so on
               algebraic_value/1, % true for an algebraic(Approx, root(Coefficients, Index)) number
               quantifier/3,      % quantifier(+Q, -BoundVariables, -Body) for forall/2 and exists/2
               canonical_sort/2   % canonical_sort(+Sort, -Canonical): float32 is fp(8, 24), and so on
@@ -56,6 +56,8 @@ declared(exists).
 declared(F) :- fp_special(F).
 declared(F) :- bv_special(F).
 declared(F) :- rounding_mode(F).
+declared(F) :- regex_constant(F).
+declared(re_loop).
 
 %! signature(?Functor, ?ArgTypes, ?Result) is nondet.
 %  Types of the built-in functions and predicates that are not typed by a rule in typecheck/4.
@@ -203,6 +205,20 @@ signature(str_le, [string, string], bool).
 signature(str_to_int, [string], int).                     % -1 unless all digits
 signature(int_to_str, [int], string).                     % "" for negative numbers
 
+%%%% Regular expressions, of sort regex (re_loop/2,3 is typed by a rule in typecheck/4, since its bounds are
+%%%% not terms; for the constants, see regex_constant/1)
+signature(str_in_re, [string, regex], bool).              % the whole string matches
+signature(str_to_re, [string], regex).                    % exactly that string
+signature(re_range, [string, string], regex).             % one character between two others
+signature(re_star, [regex], regex).
+signature(re_plus, [regex], regex).
+signature(re_opt, [regex], regex).
+signature(re_comp, [regex], regex).                       % the strings that do not match
+signature(re_diff, [regex, regex], regex).                % those that match the first only
+signature(re_concat, all(regex), regex).
+signature(re_union, all(regex), regex).
+signature(re_inter, all(regex), regex).
+
 %%%% Arrays (const_array/2 is typed by a rule in typecheck/4, since its first argument is a sort)
 signature(select, [array(I, V), I], V).                   % (array, index)
 signature(store, [array(I, V), I, V], array(I, V)).       % (array, index, value)
@@ -246,11 +262,18 @@ rounding_mode(rtp).
 rounding_mode(rtn).
 rounding_mode(rtz).
 
+%! regex_constant(?Name) is nondet.
+%  The regular expressions that match any one character, any string, and no string.
+regex_constant(re_allchar).
+regex_constant(re_all).
+regex_constant(re_none).
+
 %! builtin_constant(?Name) is nondet.
 %  The atoms with a built-in meaning as constants, which cannot name anything else.
 builtin_constant(true).
 builtin_constant(false).
 builtin_constant(Name) :- rounding_mode(Name).
+builtin_constant(Name) :- regex_constant(Name).
 
 % Floating-point terms typed by rules in typecheck/4, rather than by signature/3.
 fp_special(fp_value).
@@ -339,6 +362,7 @@ typecheck('$literal'(_, Type0), Type, E, E) :- !, Type = Type0.   % see typechec
 typecheck(true, Type, E, E) :- !, Type = bool.
 typecheck(false, Type, E, E) :- !, Type = bool.
 typecheck(RM, Type, E, E) :- atom(RM), rounding_mode(RM), !, Type = roundingmode.
+typecheck(R, Type, E, E) :- atom(R), regex_constant(R), !, Type = regex.
 % fp_value(Value, Sort): the value of the floating-point Sort nearest to Value. Its arguments are
 % neither typechecked nor declared.
 typecheck(fp_value(V, Sort), Type, E, E) :- !,
@@ -446,6 +470,15 @@ typecheck(T, Type, Envin, Envout) :- compound(T), functor(T, F, Arity), Arity >=
                                      member(Type, [int, real]),
                                      arithmetic_args(Args, Type, Envin, Envout, false, SawReal),
                                      ( Type == real -> SawReal == true ; true ).
+% re_loop(R, Low, High) and re_loop(R, Low): R from Low to High times, or at least Low times.
+typecheck(re_loop(R, Low, High), Type, Envin, Envout) :- !,
+                                     integer(Low), integer(High), 0 =< Low, Low =< High,
+                                     Type = regex,
+                                     typecheck(R, regex, Envin, Envout).
+typecheck(re_loop(R, Low), Type, Envin, Envout) :- !,
+                                     integer(Low), 0 =< Low,
+                                     Type = regex,
+                                     typecheck(R, regex, Envin, Envout).
 % const_array(IndexSort, Value): the array with Value at every index.
 typecheck(const_array(IndexSort, Value), Type, Envin, Envout) :- !,
                                      ground(IndexSort),
@@ -520,38 +553,25 @@ fits_width(X, W) :- X < 1 << W, X >= -(1 << (W - 1)).
 typecheck_term(Term, Type, MapIn, TermOut, MapOut) :-
     mark_literals(Term, Marked, Types, []),
     once(typecheck(Marked, Type, MapIn, MapOut)),
-    default_ints(Types, false, BitVectors),
-    (   BitVectors == true
+    maplist(default_int, Types),
+    (   memberchk(bv(_), Types)
     ->  literal_values(Marked, TermOut)
     ;   TermOut = Term
     ).
 
-% default_ints(+Types, +BitVectors0, -BitVectors): the Types still unknown are int; BitVectors is true if some
-% other one is not.
-default_ints([], BitVectors, BitVectors).
-default_ints([T|Ts], BitVectors0, BitVectors) :-
-    (   var(T)   -> T = int, BitVectors1 = BitVectors0
-    ;   T == int -> BitVectors1 = BitVectors0
-    ;   BitVectors1 = true
-    ),
-    default_ints(Ts, BitVectors1, BitVectors).
+default_int(Type) :- ( var(Type) -> Type = int ; true ).
 
-% The type of a literal in typecheck_term/5 is a variable with the attribute type_inference, which can only
-% be an int or a bit vector; so the literal in 0 = x and x = y:bv(8) does not make x an int.
-attr_unify_hook(_, Type) :-
-    (   attvar(Type) -> true
-    ;   var(Type)    -> true
-    ;   Type = int   -> true
-    ;   Type = bv(_)
-    ).
+% The type of a literal in typecheck_term/5 can only be an int or a bit vector; so the literal in 0 = x and
+% x = y:bv(8) does not make x an int. Called by freeze/2 once the type is known.
+int_or_bv(int).
+int_or_bv(bv(_)).
 
 % mark_literals(+Term, -Marked, -Types, ?Rest): Marked is Term with each integer N that is a value, and
 % not a parameter such as a number of bits, as '$literal'(N, Type). The difference list has the Types, for
 % typecheck/4 to bind.
-mark_literals(X, '$literal'(X, Type), [Type|Ts], Ts) :- integer(X), !, put_attr(Type, type_inference, literal).
+mark_literals(X, '$literal'(X, Type), [Type|Ts], Ts) :- integer(X), !, freeze(Type, int_or_bv(Type)).
 mark_literals(X, X, Ts, Ts) :- \+ compound(X), !.
 mark_literals(X, X, Ts, Ts) :- constant_term(X), !.
-mark_literals(X:Sort, Y:Sort, Ts0, Ts) :- !, mark_literals(X, Y, Ts0, Ts).
 mark_literals(X, Y, Ts0, Ts) :-
     compound_name_arguments(X, F, Args),
     (   parameters(X, Parameters)
@@ -579,6 +599,7 @@ constant_term(mk_unsigned_int64(_, _)).
 
 % parameters(+Term, -Positions): the arguments of Term that are not terms, but numbers of bits, sorts, or
 % bound variables.
+parameters(_:_, [2]).
 parameters(forall(_, _), [1]).
 parameters(exists(_, _), [1]).
 parameters(int2bv(_, _), [1]).
@@ -588,6 +609,8 @@ parameters(rotate_left(_, _), [1]).
 parameters(rotate_right(_, _), [1]).
 parameters(extract(_, _, _), [1, 2]).
 parameters(const_array(_, _), [1]).
+parameters(re_loop(_, _, _), [2, 3]).
+parameters(re_loop(_, _), [2]).
 parameters(fp_from_ieee_bv(_, _), [2]).
 parameters(to_fp(_, _, _), [3]).
 parameters(to_fp_unsigned(_, _, _), [3]).
@@ -917,6 +940,9 @@ typing(str_replace(s, "a", "b"), string, [s/0-string]).
 typing(str_lt(s, "b"), bool, [s/0-string]).
 typing(str_to_int(s), int, [s/0-string]).
 typing(int_to_str(n), string, [n/0-int]).
+typing(str_in_re(s, re_plus(re_range("0", "9"))), bool, [s/0-string]).
+typing(str_in_re(s, re_concat(str_to_re(t), re_allchar, re_loop(r, 2, 3))), bool, [r/0-regex, s/0-string, t/0-string]).
+typing(re_union(re_opt(r), re_loop(re_all, 2), re_diff(re_none, re_comp(r))), regex, [r/0-regex]).
 typing(select(a:array(int, real), i), real, [a/0-array(int, real), i/0-int]).
 typing(store(a:array(int, bool), 1, p), array(int, bool), [p/0-bool]).
 typing(const_array(int, 0), array(int, int), []).
@@ -972,6 +998,11 @@ ill_typed(not(_)).                          % unbound subterms are errors, see b
 ill_typed(and(p, 3)).                       % 3 is not a bool
 ill_typed(str_len(3)).                      % not a string
 ill_typed(str_concat("a", 1)).             % not a string
+ill_typed(str_in_re(s, "a")).               % a string is not a regular expression: use str_to_re
+ill_typed(re_star("a")).
+ill_typed(re_loop(re_all, 3, 2)).           % bounds the wrong way around
+ill_typed(re_loop(re_all, n)).              % bounds must be numbers
+ill_typed(re_all = 1).
 ill_typed(select(a:array(int, int), "x")).  % index of the wrong sort
 ill_typed(store(a:array(int, int), 1, 2.0)). % value of the wrong sort
 ill_typed(const_array(_, 0)).               % index sort unknown

@@ -107,6 +107,8 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
 :- use_module(library(ordsets)).
 :- use_module(library(debug)).   % debug/3, for the z3(handle) topic
 
+:- reexport(z3_regex).           % z3_regex/2, which writes regular expressions in the usual notation
+
 :- use_module(z3_swi_foreign, [
                   z3_assert/2,
                   z3_declarations/2,
@@ -155,7 +157,12 @@ free_handle :-
 %! z3_reset
 %  Resets the entire Z3 context. All declarations, including enums, are cleared.
 %  Old models and solvers are invalidated.
+%  Raises a permission_error inside findall_in_new_solver/4, which has its own handle to free.
 z3_reset :-
+    (   nb_current(z3_in_new_solver, true)
+    ->  permission_error(reset, z3_solver, findall_in_new_solver)
+    ;   true
+    ),
     %% assertion(b_getval(solver_depth, 0)), %% test cleanup violates this
     free_handle,
     assertion(\+ get_global_handle(_)),
@@ -350,7 +357,8 @@ findall_undone(Template, Goal, Results) :-
 
 % findall_in_new_solver(+Milliseconds, ?Template, :Goal, -Results): findall/3, with a new handle as the global
 % one while Goal runs, limited to Milliseconds for each check. What Goal pushes and declares, enumerations
-% included, is gone afterwards, and does not mix with what was there before. For stateful_repl.pl.
+% included, is gone afterwards, and does not mix with what was there before. Goal cannot call z3_reset/0.
+% For stateful_repl.pl.
 :- meta_predicate findall_in_new_solver(+, ?, 0, -).
 
 findall_in_new_solver(Ms, Template, Goal, Results) :-
@@ -359,7 +367,8 @@ findall_in_new_solver(Ms, Template, Goal, Results) :-
     setup_call_cleanup(( z3_new_handle(New), nb_setval(global_handle, New) ),
                        findall(Template,
                                ( z3_set_timeout(New, Ms),
-                                 b_setval(solver_depth, 0),         % these two are undone by findall/3
+                                 b_setval(z3_in_new_solver, true),  % these three are undone by findall/3
+                                 b_setval(solver_depth, 0),
                                  set_type_inference_map(Empty),
                                  Goal ),
                                Found),
@@ -719,11 +728,10 @@ solve(L, M) :- maplist(z3_push, L), z3_model(M).
 %! z3_eval(+Expression, +CompletionFlag, -Result)
 %  Evaluates the expression in a current model. CompletionFlag is one of `true, false`.
 z3_eval(Expression, Completion, Result) :-
-    \+ is_list(Expression), !,
-    z3_eval_list([Expression], Completion, [Result]).
-z3_eval(L, C, R) :-
-    is_list(L), !,
-    z3_eval_list(L, C, R).
+    (   is_list(Expression)
+    ->  z3_eval_list(Expression, Completion, Result)
+    ;   z3_eval_list([Expression], Completion, [Result])
+    ).
 
 %! z3_eval(+Expression, -Result)
 %  Evaluates the expression in a current model, with `false` as the completion flag.
@@ -1441,6 +1449,24 @@ test(bvsub_no_underflow) :-
 
 :- begin_tests(z3pl_strings, [setup(reset_globals), cleanup(free_globals)]).
 
+% matches(Pattern, Yes, No): strings that match Pattern, and strings that do not.
+matches("[a-c]+\\d?", ["a", "cab7"], ["", "7", "a77", "d"]).
+matches("(a|bc){2}|-", ["aa", "abc", "bcbc", "-"], ["a", "a-", "bc"]).
+matches("[^\\s,]*", ["", "a-b"], ["a b", "a,b", "\t"]).
+matches("a.c", ["abc", "a✓c"], ["ac", "a\nc"]).
+
+test(patterns, [forall(matches(Pattern, Yes, No))]) :-
+    z3_regex(Pattern, R),
+    forall(member(S, Yes), assertion(z3_is_implied(str_in_re(S, R), yes))),
+    forall(member(S, No), assertion(z3_is_implied(str_in_re(S, R), no))).
+
+test(regular_expressions) :-
+    z3_push(str_in_re(s, re_concat(str_to_re("a"), re_loop(re_range("0", "9"), 2)))),   % s is a string
+    z3_push(str_len(s) < 4 and str_to_int(str_substr(s, 1, 2)) = 42),
+    assertion(z3_is_implied(s = "a42")),
+    assertion(\+ z3_is_consistent(str_in_re(s, re_comp(re_all)))),
+    z3_is_consistent(str_in_re(s, re_star(re_allchar)), Answer), assertion(Answer == yes).
+
 test(string_constraints) :-
     z3_push(s:string = str_concat("ab", t)),
     z3_push(str_len(s) = 5),
@@ -1454,6 +1480,22 @@ test(string_type_error) :-
     assertion(R == l_type_error).
 
 :- end_tests(z3pl_strings).
+
+:- begin_tests(z3pl_new_solver, [setup(reset_globals), cleanup(free_globals)]).
+
+test(reset_inside_is_refused) :-
+    z3_push(a > 0),
+    catch(findall_in_new_solver(0, x, z3_reset, _), error(E, _), true),
+    assertion(E = permission_error(reset, z3_solver, _)),
+    z3_push(a < 0, Status),
+    assertion(Status == l_false).
+
+test(reset_allowed_afterwards) :-
+    findall_in_new_solver(0, x, true, Xs),
+    assertion(Xs == [x]),
+    z3_reset.
+
+:- end_tests(z3pl_new_solver).
 
 % The timeout for z3.pl's global solver, which survives z3_reset.
 
