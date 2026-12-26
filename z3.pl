@@ -157,7 +157,12 @@ free_handle :-
 %! z3_reset
 %  Resets the entire Z3 context. All declarations, including enums, are cleared.
 %  Old models and solvers are invalidated.
+%  Raises a permission_error inside findall_in_new_solver/4, which has its own handle to free.
 z3_reset :-
+    (   nb_current(z3_in_new_solver, true)
+    ->  permission_error(reset, z3_solver, findall_in_new_solver)
+    ;   true
+    ),
     %% assertion(b_getval(solver_depth, 0)), %% test cleanup violates this
     free_handle,
     assertion(\+ get_global_handle(_)),
@@ -352,7 +357,8 @@ findall_undone(Template, Goal, Results) :-
 
 % findall_in_new_solver(+Milliseconds, ?Template, :Goal, -Results): findall/3, with a new handle as the global
 % one while Goal runs, limited to Milliseconds for each check. What Goal pushes and declares, enumerations
-% included, is gone afterwards, and does not mix with what was there before. For stateful_repl.pl.
+% included, is gone afterwards, and does not mix with what was there before. Goal cannot call z3_reset/0.
+% For stateful_repl.pl.
 :- meta_predicate findall_in_new_solver(+, ?, 0, -).
 
 findall_in_new_solver(Ms, Template, Goal, Results) :-
@@ -361,7 +367,8 @@ findall_in_new_solver(Ms, Template, Goal, Results) :-
     setup_call_cleanup(( z3_new_handle(New), nb_setval(global_handle, New) ),
                        findall(Template,
                                ( z3_set_timeout(New, Ms),
-                                 b_setval(solver_depth, 0),         % these two are undone by findall/3
+                                 b_setval(z3_in_new_solver, true),  % these three are undone by findall/3
+                                 b_setval(solver_depth, 0),
                                  set_type_inference_map(Empty),
                                  Goal ),
                                Found),
@@ -1474,6 +1481,22 @@ test(string_type_error) :-
     assertion(R == l_type_error).
 
 :- end_tests(z3pl_strings).
+
+:- begin_tests(z3pl_new_solver, [setup(reset_globals), cleanup(free_globals)]).
+
+test(reset_inside_is_refused) :-
+    z3_push(a > 0),
+    catch(findall_in_new_solver(0, x, z3_reset, _), error(E, _), true),
+    assertion(E = permission_error(reset, z3_solver, _)),
+    z3_push(a < 0, Status),
+    assertion(Status == l_false).
+
+test(reset_allowed_afterwards) :-
+    findall_in_new_solver(0, x, true, Xs),
+    assertion(Xs == [x]),
+    z3_reset.
+
+:- end_tests(z3pl_new_solver).
 
 % The timeout for z3.pl's global solver, which survives z3_reset.
 
