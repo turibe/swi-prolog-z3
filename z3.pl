@@ -1510,6 +1510,11 @@ test(unbound_sort_other, [forall(member(F-T-Sort, [(a:T1)-T1-bool, ((a:T2) = "x"
     assertion(Status == l_true),
     assertion(T == Sort).
 
+% Type inference does not look inside an algebraic number, so a variable there gets further than others.
+test(unbound_in_algebraic, [forall(member(A, [algebraic(_, root([-2, 0, 1], 2)), algebraic(1.4, root([-2, 0, _], 2))])),
+                            error(instantiation_error)]) :-
+    z3_push(A = x, _).
+
 test(quantifiers, [forall(member(F, [forall([x:int], x * x >= 0):bool, (forall([x], x * x >= 0):bool):bool,
                                      forall([x:int], ((x + 0):int):int = x)]))]) :-
     z3_is_implied(F, Answer),
