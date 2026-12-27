@@ -297,7 +297,7 @@ bv_special(concat).
 %! canonical_sort(+Sort, -Canonical) is det.
 %  Canonical is Sort with each IEEE format name replaced by its fp(Ebits, Sbits) form, so that
 %  float32 and fp(8, 24) are the same sort. float and double are errors: they once meant real.
-canonical_sort(S, S) :- var(S), !.
+canonical_sort(S, C) :- var(S), !, C = S.   % after the cut, since C can be bound: the sort expected here
 canonical_sort(float16, fp(5, 11)) :- !.
 canonical_sort(float32, fp(8, 24)) :- !.
 canonical_sort(float64, fp(11, 53)) :- !.

@@ -158,7 +158,7 @@ remove_type_annotations(Q, Q1) :- quantifier(Q, Vars, Body), !,
                                   remove_type_annotations(Body, Body1),
                                   Q =.. [F, _, _],
                                   Q1 =.. [F, Vars1, Body1].
-remove_type_annotations(X:_T, X1) :- mapargs(remove_type_annotations, X, X1), !.
+remove_type_annotations(X:_T, X1) :- !, remove_type_annotations(X, X1).   % X can be annotated too: (a:int):int
 remove_type_annotations(F, F1) :- compound(F), !, mapargs(remove_type_annotations, F, F1).
 
 ground_list([], [], S) :- ord_empty(S).
@@ -254,6 +254,13 @@ test(ground_version, true(Symbols == [a/0, b/0, c/0, f/1, g/0]) ) :-
 test(remove_type_annotations, true(FN=and(a, b = c))) :-
     F = and(a:int, b = c:real),
     remove_type_annotations(F, FN).
+
+% An annotated term can be annotated again, or be a quantifier, which keeps the sorts of its variables.
+test(remove_nested_annotations) :-
+    remove_type_annotations(((f(a:int):int):int):int = (b:int):int, F1),
+    assertion(F1 == (f(a) = b)),
+    remove_type_annotations((forall([x:int], (x:int):int > 0):bool):bool, F2),
+    assertion(F2 == forall([x:int], x > 0)).
 
 test(declare_lambda, [true(X==uninterpreted)]) :-
     z3_new_handle(H),
