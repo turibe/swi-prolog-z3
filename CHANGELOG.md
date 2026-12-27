@@ -8,7 +8,7 @@
 - **`z3_reset/0` inside `findall_in_new_solver/4`** (which the stateful REPL uses) now raises a `permission_error`.
   It used to end in another error, and clear the formulas pushed outside.
 
-## 0.9.0 (not yet released)
+## 0.9.0 (2026-12-27)
 
 The first tagged release. The notes compare it with the code as it was in 2024.
 
