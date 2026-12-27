@@ -512,7 +512,7 @@ test(declare_enum_value_in_use, [error(permission_error(declare, constant, cyan)
      add(cyan:int > 0),
      declare_enum(tint2, [cyan]).
 
-test(declare_enum_reserved_value, [forall(member(V, [true, rne])), error(permission_error(declare, constant, V))]) :-
+test(declare_enum_reserved_value, [forall(member(V, [true, rne, re_all])), error(permission_error(declare, constant, V))]) :-
      reset,
      declare_enum(tint, [cyan, V]).
 

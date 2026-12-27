@@ -1419,6 +1419,82 @@ test(names_round_trip, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]) :-
     assertion(Back == str_prefixof("p", str_replace(y, "a", int_to_str(str_to_int(y))))),
     z3_assert(H, Back).
 
+% Regular expressions, checked against hand-made matches: match(R, Yes, No) has strings that R matches, and
+% strings that it does not.
+match(str_to_re("ab"), ["ab"], ["", "a", "abc"]).
+match(re_range("b", "d"), ["b", "c", "d"], ["a", "e", "bc", ""]).
+match(re_range("d", "b"), [], ["b", "c", "d", ""]).
+match(re_allchar, ["a", "✓", "\n"], ["", "ab"]).
+match(re_all, ["", "a", "a\nb"], []).
+match(re_none, [], ["", "a"]).
+match(re_star(str_to_re("ab")), ["", "ab", "abab"], ["a", "aba"]).
+match(re_plus(str_to_re("ab")), ["ab", "abab"], ["", "aba"]).
+match(re_opt(str_to_re("ab")), ["", "ab"], ["abab"]).
+match(re_concat(str_to_re("a"), re_allchar, str_to_re("c")), ["abc", "a✓c"], ["ac", "abbc"]).
+match(re_concat(str_to_re("a")), ["a"], [""]).
+match(re_union(str_to_re("a"), str_to_re("b"), str_to_re("c")), ["a", "b", "c"], ["d", "ab"]).
+match(re_inter(re_star(str_to_re("ab")), re_star(str_to_re("aba")), re_all), [""], ["ab", "aba"]).
+match(re_comp(str_to_re("ab")), ["", "a", "abc"], ["ab"]).
+match(re_diff(re_star(str_to_re("a")), str_to_re("aa")), ["", "a", "aaa"], ["aa", "b"]).
+match(re_loop(str_to_re("a"), 2, 3), ["aa", "aaa"], ["a", "aaaa"]).
+match(re_loop(str_to_re("a"), 2, 2), ["aa"], ["a", "aaa"]).
+match(re_loop(str_to_re("a"), 0, 1), ["", "a"], ["aa"]).
+match(re_loop(str_to_re("a"), 0, 0), [""], ["a", "aa"]).
+match(re_loop(str_to_re("a"), 2), ["aa", "aaaaa"], ["", "a"]).
+match(re_loop(str_to_re("a"), 0), ["", "a", "aaaaa"], ["b"]).
+
+test(regex_matches, [forall(match(R, Yes, No))]) :-
+    forall(member(S, Yes), hello_implies(str_in_re(S, R))),
+    forall(member(S, No), hello_implies(not(str_in_re(S, R)))).
+
+test(regex_solve) :-
+    string_model([str_in_re(s:string, re_plus(re_range("0", "9"))), str_len(s:string) = 3], C),
+    memberchk(s = S, C),
+    assertion(string_length(S, 3)),
+    assertion(( string_codes(S, Codes), forall(member(X, Codes), between(0'0, 0'9, X)) )).
+
+% Each regular expression comes back as it was given, so it can be asserted again.
+test(regex_round_trip, [forall(match(R, _, _)), setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]) :-
+    F = str_in_re(s:string, R),
+    z3_assert(H, F),
+    z3_solver_assertions(H, [Back]),
+    same_regex(R, Expected),
+    assertion(Back == str_in_re(s, Expected)),
+    z3_assert(H, Back).
+
+% Z3 takes more than two regular expressions in pairs, and has no form for one; for re_loop(R, 0, 0), see the
+% C code.
+same_regex(re_concat(R), Same) :- !, Same = R.
+same_regex(re_concat(A, B, C), Same) :- !, Same = re_concat(re_concat(A, B), C).
+same_regex(re_union(A, B, C), Same) :- !, Same = re_union(re_union(A, B), C).
+same_regex(re_inter(A, B, C), Same) :- !, Same = re_inter(re_inter(A, B), C).
+same_regex(re_loop(_, 0, 0), Same) :- !, Same = str_to_re("").
+same_regex(R, R).
+
+test(regex_smtlib2, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]) :-
+    z3_parse_smtlib2(H, "(declare-const s String) (declare-const r (RegEx String))
+                         (assert (str.in_re s ((_ re.^ 3) (str.to_re \"a\"))))
+                         (assert (str.in_re s ((_ re.loop 1 4) re.allchar)))
+                         (assert (str.in_re s ((_ re.loop 2) r)))
+                         (assert (str.in_re s ((_ re.loop 3 1) r)))", Fs, Ds),
+    msort(Ds, Sorted),
+    assertion(Sorted == [r:regex, s:string]),
+    assertion(Fs == [str_in_re(s, re_loop(str_to_re("a"), 3, 3)),
+                     str_in_re(s, re_loop(re_allchar, 1, 4)),
+                     str_in_re(s, re_loop(r, 2)),
+                     str_in_re(s, re_none)]),
+    forall(member(F, Fs), z3_assert(H, F)),
+    z3_check(H, l_false).
+
+malformed_string_formula(str_in_re(w:string, "a")).          % not a regular expression
+malformed_string_formula(str_in_re(w:string, re_star(3))).
+malformed_string_formula(str_in_re(w:string, re_range(1, 2))).
+malformed_string_formula(str_in_re(w:string, re_union(re_all, 3))).
+malformed_string_formula(str_in_re(w:string, re_loop(re_all, 2, 1))).
+malformed_string_formula(str_in_re(w:string, re_loop(re_all, -1))).
+malformed_string_formula(str_in_re(w:string, re_loop("a", 1, 2))).
+malformed_string_formula(str_in_re(w:string, re_loop("a", 0, 0))).
+malformed_string_formula(str_in_re(w:string, re_loop(re_all))).
 malformed_string_formula(str_len(w:string, w:string) = 1).   % wrong arity
 malformed_string_formula(str_len(3) = 1).                    % not a string
 malformed_string_formula((w:string) = 3).                    % sort mismatch
