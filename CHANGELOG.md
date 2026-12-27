@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.9.0 (not yet released)
+## 0.9.0 (2026-12-27)
 
 The first tagged release. The notes compare it with the code as it was in 2024.
 

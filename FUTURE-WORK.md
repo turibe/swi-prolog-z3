@@ -8,7 +8,7 @@ functions, bit vectors, arithmetic (nonlinear too, with exact irrational values 
 logic and equality, pseudo-Boolean `atleast`/`atmost`, strings, arrays, quantifiers and IEEE floating
 point; unsat cores, explanations and relaxations, optimization, timeouts and interrupts; SMT-LIB2 import
 and export; algebraic datatypes; and Prolog variables in formulas, with `z3_label/1`. Still open:
-items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24, 28 and 29.
+items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24 and 28.
 
 ## Gaps in what is already there
 
@@ -278,15 +278,16 @@ inference and the other passes over a formula in Prolog would need the same.
 
 ## Releases
 
-### 29. Tag and publish release 0.9.0 (small)
+### 29. Tag and publish release 0.9.0 (done)
 
-The notes are written, in `CHANGELOG.md`, but nothing is tagged. Once #61, #62 and #63 are merged, in that order:
+Release 0.9.0 is the first one, tagged `v0.9.0`. The steps, for the next one:
 
-1. On an up-to-date `main`, run `make`, `make test` and `make leaks`.
-2. In `CHANGELOG.md`, replace "not yet released" with the date, and add anything merged since the notes were
-   written. Commit that to `main`.
-3. Tag that commit and push the tag: `git tag -a v0.9.0 -m "Release 0.9.0"`, then `git push origin v0.9.0`.
-4. Publish a GitHub release for the tag, with the 0.9.0 section of `CHANGELOG.md` as its text:
+1. On an up-to-date `main`, run `make`, `make test`, `make leaks` and the tests of the examples.
+2. In `CHANGELOG.md`, put the version and the date on the section of the release, and check that it covers
+   everything merged since the last one. `main` only takes pull requests, so make one for this, and merge it.
+3. Tag the merge commit and push the tag, as in `git tag -a v0.9.0 -m "Release 0.9.0"`, then
+   `git push origin v0.9.0`.
+4. Publish a GitHub release for the tag, with its section of `CHANGELOG.md` as the text:
    `gh release create v0.9.0 --verify-tag --title "0.9.0" --notes-file FILE`. Relative links, such as the one to
    `README.md`, may not work there: make them full URLs.
 
@@ -294,8 +295,6 @@ The version is 0.9.0 rather than 1.0.0 because item 17, the priority of `:`, is 
 programs. Settle it before 1.0.0.
 
 ## Suggested order
-
-29 first, once its pull requests are merged. Then:
 
 Parametric datatypes (a leftover of 6) when needed; 11 when independent queries on shared declarations are
 needed; 28 if formulas that repeat large subterms turn out to be common; and 13 when SWI-Prolog's `undo/1` is
