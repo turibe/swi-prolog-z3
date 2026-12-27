@@ -9,7 +9,8 @@
               solve/1,
               solve_enums/1,
               declare_enums/0,
-              print_solution/0
+              print_solution/0,
+              print_solution_by_person/0
               ]).
 
 % Run main only when this file is the script swipl was started with, not when it is consulted.
@@ -49,7 +50,131 @@ Now to solve, tell me who owns the fish?
 
 :- use_module('../z3').
 
-%% functions people->X : pet, owns, drinks, smokes
+%% The puzzle is formulated twice, to show how much the direction of the functions matters:
+%%
+%% 1. From each thing to its owner: owner(red), drinker(tea), smoker(blends), keeper(fish). Most clues
+%%    are then a single equation, such as smoker(pallmall) = keeper(birds). This is the one that
+%%    print_solution/0 and the script use.
+%% 2. From each person to their things: drinks(dane), smokes(german), pet(swede). A clue about "the
+%%    person who smokes Pall Malls" then needs a constant for that person, and the sorts of the
+%%    values must be spelled out. This one also uses one integer for a person and for their house.
+%%    See print_solution_by_person/0, solve/1 and solve_enums/1.
+%%
+%% Both say the same: with five people and five values, all different, each function matches them one to
+%% one, so nothing is lost by using its inverse. The first takes about a fifth of the time.
+
+% ------------------------------------------------------------------------------------------------
+% 1. Functions from each thing to its owner.
+
+%! attribute(?Sort, ?Function, ?Values) is nondet.
+%  Function(V) is the person that V belongs to, for each V in Values, an enumeration called Sort.
+attribute(color, owner, [red, green, white, yellow, blue]).
+attribute(drink, drinker, [tea, coffee, milk, beer, water]).
+attribute(smoke, smoker, [pallmall, dunhill, blends, bluemaster, prince]).
+attribute(pet, keeper, [dogs, birds, cats, horses, fish]).
+
+people([brit, swede, dane, norwegian, german]).
+
+declare_sorts :-
+    people(People),
+    z3_declare_enum(person, People),
+    findall(Sort-Values, attribute(Sort, _, Values), Sorts),
+    maplist([Sort-Values]>>z3_declare_enum(Sort, Values), Sorts).
+
+%! rules(-Formulas) is det.
+%  Everything has a different owner, and everyone has a different house, from 1 to 5.
+rules([distinct_values(house, int, People)|Rules]) :-
+    people(People),
+    findall(distinct_values(Function, person, Values), attribute(_, Function, Values), Distinct),
+    findall(between(house(P), 1, 5), member(P, People), Positions),
+    append(Distinct, Positions, Rules).
+
+%! clues(-Clues) is det.
+%  The clues, in the order of the text above. next_to(A, B) stands for a formula; see expand/2.
+clues([
+    %% The Brit lives in the red house
+    owner(red) = brit,
+    %% The Swede keeps dogs as pets
+    keeper(dogs) = swede,
+    %% The Dane drinks tea
+    drinker(tea) = dane,
+    %% The green house is on the left of the white house
+    house(owner(green)) = house(owner(white)) - 1,
+    %% The person who smokes Pall Malls rears birds
+    smoker(pallmall) = keeper(birds),
+    %% The owner of the yellow house smokes Dunhill
+    owner(yellow) = smoker(dunhill),
+    %% The green house's owner drinks coffee
+    owner(green) = drinker(coffee),
+    %% The man living in the center house drinks milk
+    house(drinker(milk)) = 3,
+    %% The Norwegian lives in the first (leftmost) house
+    house(norwegian) = 1,
+    %% The man who smokes Blends lives next to the one who keeps cats
+    next_to(smoker(blends), keeper(cats)),
+    %% The man who keeps horses lives next to the man who smokes Dunhill
+    next_to(keeper(horses), smoker(dunhill)),
+    %% The owner who smokes BlueMaster drinks beer
+    smoker(bluemaster) = drinker(beer),
+    %% The German smokes Princes
+    smoker(prince) = german,
+    %% The Norwegian lives next to the blue house
+    next_to(norwegian, owner(blue)),
+    %% The man who smokes Blends has a neighbor who drinks water
+    next_to(smoker(blends), drinker(water))
+]).
+
+%! expand(+Abbreviation, -Formula) is det.
+%  Writes out the two abbreviations used above as formulas; any other formula is left as it is.
+expand(next_to(A, B), (house(A) = house(B) + 1 or house(B) = house(A) + 1)) :- !.
+expand(distinct_values(Function, Sort, Values), Formula) :- !,
+    maplist([V, Term:Sort]>>(Term =.. [Function, V]), Values, Terms),
+    Formula =.. [distinct|Terms].
+expand(Formula, Formula).
+
+%! push_puzzle is semidet.
+%  Pushes the puzzle, in formulation 1, on a fresh solver.
+push_puzzle :-
+    z3:reset_globals,
+    declare_sorts,
+    rules(Rules),
+    clues(Clues),
+    append(Rules, Clues, Abbreviated),
+    maplist(expand, Abbreviated, Formulas),
+    maplist(z3_push, Formulas).
+
+%! solution_row(+House, -Row) is semidet.
+%  Row describes House in the current model: row(House, Color, Nationality, Drink, Smoke, Pet).
+solution_row(H, row(H, Color, Nat, Drink, Smoke, Pet)) :-
+    people(People),
+    once(( member(Nat, People), z3_eval(house(Nat), true, H) )),
+    maplist(belongs_to(Nat), [color, drink, smoke, pet], [Color, Drink, Smoke, Pet]).
+
+% belongs_to(+Person, +Sort, -Value): Value is Person's color, drink, smoke or pet in the model.
+belongs_to(Person, Sort, Value) :-
+    attribute(Sort, Function, Values),
+    once(( member(Value, Values), Term =.. [Function, Value], z3_eval(Term, true, Person) )).
+
+%! print_solution is det.
+%  Solves the puzzle and prints one row per house, then who owns the fish.
+print_solution :-
+    push_puzzle,
+    findall(Row, (between(1, 5, H), solution_row(H, Row)), Rows),
+    print_rows(Rows),
+    z3_eval(keeper(fish), true, Owner),
+    print_owner(Owner).
+
+print_rows(Rows) :-
+    format("~w~t~8|~w~t~16|~w~t~28|~w~t~38|~w~t~50|~w~n",
+           ['House', 'Color', 'Nationality', 'Drinks', 'Smokes', 'Pet']),
+    forall(member(row(H, C, N, D, S, P), Rows),
+           format("~w~t~8|~w~t~16|~w~t~28|~w~t~38|~w~t~50|~w~n", [H, C, N, D, S, P])).
+
+print_owner(Owner) :- format("~nThe ~w owns the fish.~n", [Owner]).
+
+% ------------------------------------------------------------------------------------------------
+% 2. Functions from each person to their things: pet, drinks, smokes. A person is the number of
+%    their house, so that owner(H) = H.
 
 assertions(L) :-
     L = [
@@ -186,18 +311,17 @@ house_row(H, row(H, Color, Nat, Drink, Smoke, Pet)) :-
     z3_eval(smokes(H), true, Smoke),
     z3_eval(pet(H), true, Pet).
 
-print_solution :-
+print_solution_by_person :-
     z3:reset_globals,
     declare_enums,
     all_assertions(A),
     push_assertions(A),
     findall(Row, (between(1, 5, H), house_row(H, Row)), Rows),
-    format("~w~t~8|~w~t~16|~w~t~28|~w~t~38|~w~t~50|~w~n",
-           ['House', 'Color', 'Nationality', 'Drinks', 'Smokes', 'Pet']),
-    forall(member(row(H, C, N, D, S, P), Rows),
-           format("~w~t~8|~w~t~16|~w~t~28|~w~t~38|~w~t~50|~w~n", [H, C, N, D, S, P])),
+    print_rows(Rows),
     memberchk(row(_, _, Owner, _, _, fish), Rows),
-    format("~nThe ~w owns the fish.~n", [Owner]).
+    print_owner(Owner).
+
+% ------------------------------------------------------------------------------------------------
 
 main :-
     print_solution,
@@ -233,6 +357,33 @@ alternate_drinks_order(M) :- drinks_order(Order), counterexample(Order, M).
 
 
 :- begin_tests(einstein).
+
+expected_rows([row(1, yellow, norwegian, water, dunhill, cats),
+               row(2, blue, dane, tea, blends, horses),
+               row(3, red, brit, milk, pallmall, birds),
+               row(4, green, german, coffee, prince, fish),
+               row(5, white, swede, beer, bluemaster, dogs)]).
+
+test(by_owner, [cleanup(z3:free_globals)]) :-
+    push_puzzle,
+    findall(Row, (between(1, 5, H), solution_row(H, Row)), Rows),
+    expected_rows(Expected),
+    assertion(Rows == Expected).
+
+% The clues leave no other solution.
+test(by_owner_unique, [cleanup(z3:free_globals)]) :-
+    push_puzzle,
+    expected_rows(Expected),
+    forall(member(row(H, Color, Nat, Drink, Smoke, Pet), Expected),
+           assertion(z3_is_implied(house(Nat) = H and owner(Color) = Nat and drinker(Drink) = Nat
+                                   and smoker(Smoke) = Nat and keeper(Pet) = Nat))).
+
+% Both formulations print the same table and the same answer.
+test(same_solution, [cleanup(z3:free_globals)]) :-
+    with_output_to(string(ByOwner), print_solution),
+    with_output_to(string(ByPerson), print_solution_by_person),
+    assertion(sub_string(ByOwner, _, _, _, "The german owns the fish.")),
+    assertion(ByOwner == ByPerson).
 
 test(no_enums, [setup(z3:z3_reset), cleanup(z3:free_globals)]) :-
     assert_puzzle(M),

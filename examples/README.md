@@ -72,7 +72,8 @@ loads. To run the tests of all the examples:
 ```bash
 for e in strings:string_examples arrays:array_examples algebraic_numbers:algebraic_examples \
          floating_point:floating_point_examples optimization:optimization_examples \
-         quantifiers:quantifier_examples explanations:explanation_examples \
+         quantifiers:quantifier_examples \
+         uninterpreted_functions:uninterpreted_function_examples explanations:explanation_examples \
          timeouts:timeout_examples attributed_variables:attributed_variable_examples \
          datatypes:datatype_examples regular_expressions:regex_examples sudoku:sudoku_examples knights_knaves:knights_knaves \
          bit_tricks:bit_tricks \
@@ -94,6 +95,7 @@ done
 | [`floating_point.pl`](floating_point.pl) | IEEE floating point: `0.1 + 0.2`, NaN, rounding modes, associativity, summation order, an overflowing midpoint, `sqrt(x * x)` | `floating_point_examples` | 3 s |
 | [`optimization.pl`](optimization.pl) | A production plan, a knapsack, lexicographic priorities, weighted preferences, unbounded objectives | `optimization_examples` | 0.3 s |
 | [`quantifiers.pl`](quantifiers.pl) | `forall` and `exists`: a syllogism, properties of functions and arrays, a definition by an axiom, a question Z3 cannot settle | `quantifier_examples` | 1 s |
+| [`uninterpreted_functions.pl`](uninterpreted_functions.pl) | Functions known only by "equal arguments give equal results": a puzzle about repeated application, proving a compiler optimization that real multiplication makes too hard, when that abstraction misleads, pairing people off, a database dependency, encryption | `uninterpreted_function_examples` | 1.5 s |
 | [`explanations.pl`](explanations.pl) | Explaining and relaxing conflicts (`z3_explain`, `z3_relax`, unsat cores): scheduling a meeting, configuring a car within a budget | `explanation_examples` | 0.4 s |
 | [`timeouts.pl`](timeouts.pl) | Stopping a long check: a timeout, `call_with_time_limit/2`, `z3_interrupt/1` from another thread | `timeout_examples` | 2 s |
 | [`datatypes.pl`](datatypes.pl) | Algebraic datatypes: a list found by Z3, injectivity, no cycles, a tree of a given shape, a record, an option type, mutual recursion | `datatype_examples` | 0.3 s |
@@ -101,7 +103,7 @@ done
 | [`sudoku.pl`](sudoku.pl) | Sudoku with an enumeration sort: the Wikipedia puzzle, "the world's hardest sudoku", checking that a solution is unique, counting solutions, which clues of an impossible puzzle conflict, a diagonal variant | `sudoku_examples` | 4.5 s |
 | [`knights_knaves.pl`](knights_knaves.pl) | Smullyan's knights and knaves, in propositional logic: who is which, puzzles with no answer or with no solution, which statements conflict, the question to ask a guard at a fork | `knights_knaves` | 0.3 s |
 | [`bit_tricks.pl`](bit_tricks.pl) | Bit vectors: proving tricks for every 32-bit value (powers of two, the lowest set bit, XOR swap, branch-free abs, overflow-free average, parallel bit count), the overflowing binary-search midpoint, finding the multiplier that divides by 3 | `bit_tricks` | 1.5 s |
-| [`einstein.pl`](einstein.pl) | The Einstein (zebra) puzzle, with enumeration sorts. Also `make einstein` | `einstein` | 0.4 s |
+| [`einstein.pl`](einstein.pl) | The Einstein (zebra) puzzle, with enumeration sorts and uninterpreted functions, formulated twice: with functions from each thing to its owner, where most clues are one equation, and from each person to their things. Also `make einstein` | `einstein` | 0.2 s |
 | [`pigeonhole.pl`](pigeonhole.pl) | The pigeonhole problem with the low-level `z3_swi_foreign` API, timed for increasing sizes | — | 1.5 s |
 
 Three of them take arguments or work differently:

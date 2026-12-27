@@ -649,6 +649,8 @@ constants or functions (with the arities shown, where they matter).
   `roundingmode`, and the names of declared enumeration sorts. `float` and `double` are errors (they
   used to mean `real`).
   Any other atom names an uninterpreted sort.
+  [examples/uninterpreted_functions.pl](examples/uninterpreted_functions.pl) has worked examples of
+  uninterpreted sorts and functions. Run it with `./examples/uninterpreted_functions.pl`.
 - Logic: `and`, `or`, `not`, `implies`, `iff`, `xor`, `ite`, and the operators `,`, `;`, `->`, `<=>`.
 - Equality and comparison: `=`, `==`, `equal`, `equals`, `<>`, `distinct`, `<`, `>`, `=<`, `>=`,
   `leq`, `geq`, `between`.

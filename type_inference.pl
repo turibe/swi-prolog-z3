@@ -553,38 +553,25 @@ fits_width(X, W) :- X < 1 << W, X >= -(1 << (W - 1)).
 typecheck_term(Term, Type, MapIn, TermOut, MapOut) :-
     mark_literals(Term, Marked, Types, []),
     once(typecheck(Marked, Type, MapIn, MapOut)),
-    default_ints(Types, false, BitVectors),
-    (   BitVectors == true
+    maplist(default_int, Types),
+    (   memberchk(bv(_), Types)
     ->  literal_values(Marked, TermOut)
     ;   TermOut = Term
     ).
 
-% default_ints(+Types, +BitVectors0, -BitVectors): the Types still unknown are int; BitVectors is true if some
-% other one is not.
-default_ints([], BitVectors, BitVectors).
-default_ints([T|Ts], BitVectors0, BitVectors) :-
-    (   var(T)   -> T = int, BitVectors1 = BitVectors0
-    ;   T == int -> BitVectors1 = BitVectors0
-    ;   BitVectors1 = true
-    ),
-    default_ints(Ts, BitVectors1, BitVectors).
+default_int(Type) :- ( var(Type) -> Type = int ; true ).
 
-% The type of a literal in typecheck_term/5 is a variable with the attribute type_inference, which can only
-% be an int or a bit vector; so the literal in 0 = x and x = y:bv(8) does not make x an int.
-attr_unify_hook(_, Type) :-
-    (   attvar(Type) -> true
-    ;   var(Type)    -> true
-    ;   Type = int   -> true
-    ;   Type = bv(_)
-    ).
+% The type of a literal in typecheck_term/5 can only be an int or a bit vector; so the literal in 0 = x and
+% x = y:bv(8) does not make x an int. Called by freeze/2 once the type is known.
+int_or_bv(int).
+int_or_bv(bv(_)).
 
 % mark_literals(+Term, -Marked, -Types, ?Rest): Marked is Term with each integer N that is a value, and
 % not a parameter such as a number of bits, as '$literal'(N, Type). The difference list has the Types, for
 % typecheck/4 to bind.
-mark_literals(X, '$literal'(X, Type), [Type|Ts], Ts) :- integer(X), !, put_attr(Type, type_inference, literal).
+mark_literals(X, '$literal'(X, Type), [Type|Ts], Ts) :- integer(X), !, freeze(Type, int_or_bv(Type)).
 mark_literals(X, X, Ts, Ts) :- \+ compound(X), !.
 mark_literals(X, X, Ts, Ts) :- constant_term(X), !.
-mark_literals(X:Sort, Y:Sort, Ts0, Ts) :- !, mark_literals(X, Y, Ts0, Ts).
 mark_literals(X, Y, Ts0, Ts) :-
     compound_name_arguments(X, F, Args),
     (   parameters(X, Parameters)
@@ -612,6 +599,7 @@ constant_term(mk_unsigned_int64(_, _)).
 
 % parameters(+Term, -Positions): the arguments of Term that are not terms, but numbers of bits, sorts, or
 % bound variables.
+parameters(_:_, [2]).
 parameters(forall(_, _), [1]).
 parameters(exists(_, _), [1]).
 parameters(int2bv(_, _), [1]).

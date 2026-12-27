@@ -82,7 +82,7 @@ Handles may be shared between threads; calls on the same handle are serialized.
 %% we now use "print_message" for error messages.
 
 :- multifile prolog:(message/1).
-prolog:message(z3_message(S)) --> {}, [S].
+prolog:message(z3_message(S)) --> [S].
 prolog:message(z3_message(F,L)) --> {swritef(S, F, L)}, [S].
 
 
@@ -282,7 +282,6 @@ prolog:message(z3_message(F,L)) --> {swritef(S, F, L)}, [S].
 %  Declares term Formula to have sort Type, adding the declaration to Handle's map.
 %  New declarations don't override old ones --- fails if there is a conflict.
 %  Examples: z3_declare_function(H, a, int) ; z3_declare_function(H, f(int, int), real).
-z3_declare_function(H, F, T) :- F == A/0, z3_declare_function(H, A, T).
 z3_declare_function(H, F, T) :- z3_declare_function(H, F, T, _C).
 % (The returned declaration, a z3_ast blob, is only useful for debugging, so we hide it here.)
 
@@ -297,20 +296,16 @@ z3_model_lists(H, M, Map) :- z3_model_functions(H, M, F),
 
 %! z3_model_assocs(+Handle, +Model, -Map) is det.
 %  Like z3_model_assocs/2, for a given Model of Handle.
-z3_model_assocs(H, M, Map) :- z3_model_functions(H, M, F),
-                              z3_model_constants(H, M, C),
-                              pair_list_to_assoc(F, Fmap),
-                              pair_list_to_assoc(C, Cmap),
+z3_model_assocs(H, M, Map) :- z3_model_lists(H, M, Lists),
+                              pair_list_to_assoc(Lists.functions, Fmap),
+                              pair_list_to_assoc(Lists.constants, Cmap),
                               Map = model{functions:Fmap, constants:Cmap}.
 
 %! z3_model_assocs(+Handle, -Model) is semidet.
 %  Like z3_model_lists/2, with assoc maps instead of lists for the constants and functions.
 z3_model_assocs(H, Model) :-
     must_be(ground, H),
-    setup_call_cleanup(z3_get_model(H, M),
-                       z3_model_assocs(H, M, Model),
-                       z3_free_model(H, M)
-                      ).
+    with_model(H, M, z3_model_assocs(H, M, Model)).
 
 
 %! z3_model_lists(+Handle, -Model) is semidet.
@@ -326,10 +321,12 @@ z3_model_assocs(H, Model) :-
 %  distinct elements but, given to Z3 again, are read as new constants. Fails if there is no model
 %  (no check yet, or status `l_false`).
 z3_model_lists(H, Model) :-
-    setup_call_cleanup(z3_get_model(H, M),
-                       z3_model_lists(H, M, Model),
-                       z3_free_model(H, M)
-                      ).
+    with_model(H, M, z3_model_lists(H, M, Model)).
+
+% Calls Goal with M bound to a model of Handle, which is freed afterwards.
+:- meta_predicate with_model(+, -, 0).
+with_model(H, M, Goal) :-
+    setup_call_cleanup(z3_get_model(H, M), Goal, z3_free_model(H, M)).
 
 
 % Internal: constructs a (F/N:val) term from a (_some_binary(F,N):val) term
@@ -356,7 +353,28 @@ z3_alloc(S) :- z3_alloc_bytes(N), readable_bytes(N,S).
 % When more than one thread is used, need to make sure that tests free Z3 structs when they're done
 % (not just reset them).
 
-:- Jobs = 1, set_test_options([jobs(Jobs), cleanup(true), output(on_failure)]).
+:- set_test_options([jobs(1), cleanup(true), output(on_failure)]).
+
+% Helpers shared by the test units. NewHandle is called to make the handle, which is freed afterwards.
+
+:- meta_predicate model_constants(1, +, -), implied(1, +, +).
+
+% The constants in a model of Formulas.
+model_constants(NewHandle, Formulas, Constants) :-
+    setup_call_cleanup(call(NewHandle, H),
+                       ( maplist(z3_assert(H), Formulas),
+                         z3_check(H, l_true),
+                         z3_model_lists(H, Model),
+                         Constants = Model.constants ),
+                       z3_free_handle(H)).
+
+% Formula holds given Assumptions: asserting its negation is unsatisfiable.
+implied(NewHandle, Assumptions, Formula) :-
+    setup_call_cleanup(call(NewHandle, H),
+                       ( maplist(z3_assert(H), Assumptions),
+                         z3_assert(H, not(Formula)),
+                         z3_check(H, l_false) ),
+                       z3_free_handle(H)).
 
 :- begin_tests(z3_swi_foreign).
 
@@ -367,7 +385,6 @@ test(test_messages) :-
 
 
 test(reset_declarations, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))] ) :-
-    % TODO: assert something
     z3_reset_declarations(H),
     z3_declarations_string(H, S),
     assertion(S =@= "(ast-map)").
@@ -1256,12 +1273,7 @@ test(counts_until_collected) :-
 :- begin_tests(algebraic_numbers).
 
 algebraic_model(Formulas, Constants) :-
-    setup_call_cleanup(z3_new_handle(H),
-                       ( maplist(z3_assert(H), Formulas),
-                         z3_check(H, l_true),
-                         z3_model_lists(H, Model),
-                         Constants = Model.constants ),
-                       z3_free_handle(H)).
+    model_constants(z3_new_handle, Formulas, Constants).
 
 test(sqrt2_positive) :-
     algebraic_model([(x:real) * (x:real) = 2.0, (x:real) > 0.0], C),
@@ -1351,11 +1363,7 @@ test(malformed, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H)),
 
 % Formula holds whenever the string w is "hello": asserting its negation is unsatisfiable.
 hello_implies(Formula) :-
-    setup_call_cleanup(z3_new_handle(H),
-                       ( z3_assert(H, (w:string) = "hello"),
-                         z3_assert(H, not(Formula)),
-                         z3_check(H, l_false) ),
-                       z3_free_handle(H)).
+    implied(z3_new_handle, [(w:string) = "hello"], Formula).
 
 string_fact(str_len(w) = 5).
 string_fact(str_concat(w, " ", "world") = "hello world").
@@ -1381,12 +1389,7 @@ test(operations, [forall(string_fact(F))]) :-
     hello_implies(F).
 
 string_model(Formulas, Constants) :-
-    setup_call_cleanup(z3_new_handle(H),
-                       ( maplist(z3_assert(H), Formulas),
-                         z3_check(H, l_true),
-                         z3_model_lists(H, Model),
-                         Constants = Model.constants ),
-                       z3_free_handle(H)).
+    model_constants(z3_new_handle, Formulas, Constants).
 
 test(solve_for_strings) :-
     string_model([(s:string) = str_concat("ab", t:string), str_len(s:string) = 5, str_contains(s:string, "bc")], C),
@@ -1719,20 +1722,10 @@ test(not_a_number_objective, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H)
 :- begin_tests(arrays).
 
 array_model(Formulas, Constants) :-
-    setup_call_cleanup(z3_new_handle(H),
-                       ( maplist(z3_assert(H), Formulas),
-                         z3_check(H, l_true),
-                         z3_model_lists(H, Model),
-                         Constants = Model.constants ),
-                       z3_free_handle(H)).
+    model_constants(z3_new_handle, Formulas, Constants).
 
-% Formula holds given Assumptions: asserting its negation is unsatisfiable.
 holds(Assumptions, Formula) :-
-    setup_call_cleanup(z3_new_handle(H),
-                       ( maplist(z3_assert(H), Assumptions),
-                         z3_assert(H, not(Formula)),
-                         z3_check(H, l_false) ),
-                       z3_free_handle(H)).
+    implied(z3_new_handle, Assumptions, Formula).
 
 % Model values are store chains over a constant array, as Z3 gives them.
 test(model_value) :-
@@ -1807,12 +1800,11 @@ status_of(Formulas, Status) :-
 
 % Formula follows from Assumptions: asserting its negation is unsatisfiable.
 follows(Decls, Assumptions, Formula) :-
-    setup_call_cleanup(quantified_handle(H),
-                       ( forall(member(D-T, Decls), z3_declare_function(H, D, T)),
-                         maplist(z3_assert(H), Assumptions),
-                         z3_assert(H, not(Formula)),
-                         z3_check(H, l_false) ),
-                       z3_free_handle(H)).
+    implied(declared_handle(Decls), Assumptions, Formula).
+
+declared_handle(Decls, H) :-
+    quantified_handle(H),
+    forall(member(D-T, Decls), z3_declare_function(H, D, T)).
 
 quantified_status(forall([x:int], (x:int) + 0 = x), l_true).
 quantified_status(forall([x:int], x > 0), l_false).
@@ -1937,11 +1929,7 @@ fp_model_value(Formulas, Name, Value) :-
 
 % Formula holds whenever Facts do: asserting its negation is unsatisfiable.
 fp_implied(Facts, Formula) :-
-    setup_call_cleanup(fp_handle(H),
-                       ( forall(member(F, Facts), z3_assert(H, F)),
-                         z3_assert(H, not(Formula)),
-                         z3_check(H, l_false) ),
-                       z3_free_handle(H)).
+    implied(fp_handle, Facts, Formula).
 
 test(sorts) :-
     setup_call_cleanup(fp_handle(H), z3_declarations(H, Ds), z3_free_handle(H)),
