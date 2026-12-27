@@ -5,6 +5,8 @@
 - **Regular expressions**: `str_in_re(S, R)`, with `R` made of `str_to_re`, `re_range`, `re_star`, `re_union` and
   others, or by `z3_regex/2` from a pattern such as `"[a-z]+-[0-9]{3}"`. The terms' names are now reserved, and
   so is the sort name `regex`. The C code has changed: run `make`.
+- **`z3_reset/0` inside `findall_in_new_solver/4`** (which the stateful REPL uses) now raises a `permission_error`.
+  It used to end in another error, and clear the formulas pushed outside.
 
 ## 0.9.0 (not yet released)
 
