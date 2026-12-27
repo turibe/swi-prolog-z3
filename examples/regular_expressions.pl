@@ -3,8 +3,9 @@
 
 %% Examples of regular expressions. str_in_re(S, R) says that the whole of the string S matches R, a term
 %% made of str_to_re("text"), re_range("a", "z"), re_concat, re_union, re_star, re_plus and so on (see the
-%% README). Unlike a regular expression library, Z3 does not need to know S: it can find strings that match,
-%% and prove that there are none, so it can also compare regular expressions.
+%% README). z3_regex/2 makes such a term from a pattern in the usual notation. Unlike a regular expression
+%% library, Z3 does not need to know S: it can find strings that match, and prove that there are none, so it
+%% can also compare regular expressions.
 %%
 %% Run it as a script, to print each question and answer:
 %%     ./examples/regular_expressions.pl
@@ -50,62 +51,47 @@ question(stricter,
 question(routes,
          "A web server has the routes /users/[a-z]+ and /[a-z]+/new. Which path matches both?").
 
-digit(re_range("0", "9")).
-lower(re_range("a", "z")).
-upper(re_range("A", "Z")).
-
 answer(serial_number, S) :-
-    digit(D), upper(U),
-    z3_push(str_in_re(s:string, re_concat(re_loop(U, 2, 2), str_to_re("-"), re_loop(D, 3, 3)))),
+    z3_regex("[A-Z]{2}-[0-9]{3}", R),
+    z3_push(str_in_re(s:string, R)),
     z3_push(str_suffixof("7", s)),
     value(s, S).
 
 % The regular expression for dates checks that the month is 01 to 12 and the day 01 to 31, but not that
 % the month has that day.
 answer(impossible_date, S) :-
-    date(Date),
+    z3_regex("[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])", Date),
     z3_push(str_in_re(s:string, Date)),
     z3_push(str_substr(s, 5, 2) = "02"),
     z3_push(str_to_int(str_substr(s, 8, 2)) > 29),
     value(s, S).
 
-% Several conditions on one string: re_inter would do as well as several formulas.
+% Several conditions on one string; the terms and z3_regex/2 can be mixed. re_all matches any string.
 answer(password, P) :-
-    digit(D), lower(L), upper(U),
-    z3_push(str_in_re(p:string, re_loop(re_union(D, L, U), 6, 6))),
-    z3_push(str_in_re(p, re_concat(re_all, U, re_all))),
-    z3_push(str_in_re(p, re_concat(re_all, D, re_all))),
-    z3_push(not(str_in_re(p, re_concat(D, re_all)))),
+    maplist(z3_regex, ["[A-Za-z0-9]{6}", "[A-Z]", "[0-9]"], [Characters, Capital, Digit]),
+    z3_push(str_in_re(p:string, Characters)),
+    z3_push(str_in_re(p, re_concat(re_all, Capital, re_all))),
+    z3_push(str_in_re(p, re_concat(re_all, Digit, re_all))),
+    z3_push(not(str_in_re(p, re_concat(Digit, re_all)))),
     value(p, P).
 
 answer(same_language, Answer) :-
-    A = str_to_re("a"), B = str_to_re("b"),
-    z3_is_implied(str_in_re(s:string, re_star(re_union(A, B)))
-                  <=> str_in_re(s, re_star(re_concat(re_star(A), re_star(B)))), Answer).
+    z3_regex("(a|b)*", R1),
+    z3_regex("(a*b*)*", R2),
+    z3_is_implied(str_in_re(s:string, R1) <=> str_in_re(s, R2), Answer).
 
 answer(stricter, [first_in_second-Answer1, second_in_first-counterexample(S)]) :-
-    digit(D), lower(L),
-    First = re_concat(L, re_star(re_union(L, D))),
-    Second = re_plus(re_union(L, D)),
+    z3_regex("[a-z][a-z0-9]*", First),
+    z3_regex("[a-z0-9]+", Second),
     z3_is_implied(implies(str_in_re(s:string, First), str_in_re(s, Second)), Answer1),
     z3_push(str_in_re(s:string, Second) and not(str_in_re(s, First))),
     value(s, S).
 
 answer(routes, S) :-
-    lower(L),
-    z3_push(str_in_re(s:string, re_concat(str_to_re("/users/"), re_plus(L)))),
-    z3_push(str_in_re(s, re_concat(str_to_re("/"), re_plus(L), str_to_re("/new")))),
+    z3_regex("/users/[a-z]+", R1),
+    z3_regex("/[a-z]+/new", R2),
+    z3_push(str_in_re(s:string, re_inter(R1, R2))),
     value(s, S).
-
-% YYYY-MM-DD
-date(re_concat(re_loop(D, 4, 4), Dash, Month, Dash, Day)) :-
-    digit(D),
-    Dash = str_to_re("-"),
-    Month = re_union(re_concat(str_to_re("0"), re_range("1", "9")),
-                     re_concat(str_to_re("1"), re_range("0", "2"))),
-    Day = re_union(re_concat(str_to_re("0"), re_range("1", "9")),
-                   re_concat(re_range("1", "2"), D),
-                   re_concat(str_to_re("3"), re_range("0", "1"))).
 
 :- begin_tests(regex_examples).
 
