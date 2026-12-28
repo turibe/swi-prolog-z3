@@ -7,6 +7,10 @@
   so is the sort name `regex`. The C code has changed: run `make`.
 - **`z3_reset/0` inside `findall_in_new_solver/4`** (which the stateful REPL uses) now raises a `permission_error`.
   It used to end in another error, and clear the formulas pushed outside.
+- **Fixed**: a compound term can have several sort annotations that agree, as in `(f(a:int):int):int`, and a
+  quantifier can have one, as in `forall([x:int], x * x >= 0):bool`. Both used to be type errors.
+- **Fixed**: an annotation with an unbound sort, as in `a:T = 1`, could raise a `domain_error` about `float`. The
+  sort is now inferred.
 
 ## 0.9.0 (2026-12-27)
 

@@ -1481,6 +1481,47 @@ test(string_type_error) :-
 
 :- end_tests(z3pl_strings).
 
+% A term can have several sort annotations, if they agree.
+
+:- begin_tests(z3pl_nested_annotations, [setup(reset_globals), cleanup(free_globals)]).
+
+test(agree, [forall(member(F, [(f(a:int):int):int = 1, ((f(a:int):int):int):int = 1, (a:int):int = 1,
+                               ((a:int + 1):int):int = 2, ((x:int > 1):bool):bool, (g(q):foo):foo = g(r),
+                               (bvadd(b:bv(8), 1):bv(8)):bv(8) = 2, (1:bv(8)):bv(8) = b,
+                               (y:float32):fp(8, 24) = y]))]) :-
+    z3_formula_status(F, Status),
+    assertion(Status == l_true).
+
+test(disagree, [forall(member(F, [(f(a:int):int):real = 1.0, (a:int):real = 1.0, ((a:int + 1):real):int = 2,
+                                  ((x:int > 1):bool):int = 1, (b:bv(8)):bv(16) = b]))]) :-
+    z3_push(F, Status),
+    assertion(Status == l_type_error).
+
+% An unbound sort is inferred, also where the context already determines it.
+test(unbound_sort, [forall(member(F-T, [((a:T1) = 1)-T1, (1 = (a:T2))-T2, (f(a:int):T3 = 1)-T3,
+                                        ((a:T4) + 1 = 2)-T4, ((f(a:int):T5):int = 1)-T5]))]) :-
+    z3_push(F, Status),
+    assertion(Status == l_true),
+    assertion(T == int).
+
+test(unbound_sort_other, [forall(member(F-T-Sort, [(a:T1)-T1-bool, ((a:T2) = "x")-T2-string, ((a:T3) = 1.5)-T3-real,
+                                                   (bvadd(a:T4, b:bv(8)) = b)-T4-bv(8)]))]) :-
+    z3_push(F, Status),
+    assertion(Status == l_true),
+    assertion(T == Sort).
+
+% Type inference does not look inside an algebraic number, so a variable there gets further than others.
+test(unbound_in_algebraic, [forall(member(A, [algebraic(_, root([-2, 0, 1], 2)), algebraic(1.4, root([-2, 0, _], 2))])),
+                            error(instantiation_error)]) :-
+    z3_push(A = x, _).
+
+test(quantifiers, [forall(member(F, [forall([x:int], x * x >= 0):bool, (forall([x], x * x >= 0):bool):bool,
+                                     forall([x:int], ((x + 0):int):int = x)]))]) :-
+    z3_is_implied(F, Answer),
+    assertion(Answer == yes).
+
+:- end_tests(z3pl_nested_annotations).
+
 :- begin_tests(z3pl_new_solver, [setup(reset_globals), cleanup(free_globals)]).
 
 test(reset_inside_is_refused) :-
