@@ -11,6 +11,8 @@
   quantifier can have one, as in `forall([x:int], x * x >= 0):bool`. Both used to be type errors.
 - **Fixed**: an annotation with an unbound sort, as in `a:T = 1`, could raise a `domain_error` about `float`. The
   sort is now inferred.
+- **Fixed**: an unbound value in a floating-point constant, as in `fp_value(V, float32)`, raises an
+  `instantiation_error`. It used to be taken as `nan`, and `V` bound to it.
 
 ## 0.9.0 (2026-12-27)
 
