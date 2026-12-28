@@ -310,8 +310,10 @@ canonical_sort(S, S).
 % domain_error/2 with a hint about what to use instead.
 domain_error(Type, Value, Hint) :- throw(error(domain_error(Type, Value), context(_, Hint))).
 
-% An fp_value/2 value: a number, nan, inf or -inf.
+% An fp_value/2 value: a number, nan, inf or -inf. Raises an instantiation_error for a variable, or -(_), which
+% would match the names below.
 fp_constant(V) :- number(V), !.
+fp_constant(V) :- \+ ground(V), !, instantiation_error(V).
 fp_constant(nan).
 fp_constant(inf).
 fp_constant(-(inf)).
@@ -1031,6 +1033,9 @@ test(canonical_sorts) :-
 
 test(unbound_term, [throws(error(instantiation_error, _))]) :-
     typecheck(_, _, _).
+
+test(unbound_fp_value, [forall(member(V, [_, -(_)])), throws(error(instantiation_error, _))]) :-
+    typecheck(fp_value(V, float32), _, _).
 
 % A function name can be used with different arities, each with its own type.
 % A quantifier's bound variable is not in the map afterwards.

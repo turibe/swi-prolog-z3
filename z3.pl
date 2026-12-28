@@ -2249,6 +2249,12 @@ test(sorts_inferred) :-
     msort(Ds0, Ds),
     assertion(Ds == [(m/0):roundingmode, (x/0):float64, (y/0):float64]).
 
+% An unbound value is an error, rather than being taken as nan or -inf, and stays unbound.
+test(unbound_value, [forall(member(Value, [V, -(V)]))]) :-
+    catch(z3_push(x:float32 = fp_value(Value, float32), _), error(E, _), true),
+    assertion(E == instantiation_error),
+    assertion(var(V)).
+
 % float32 and fp(8, 24) are the same sort.
 test(alias) :-
     z3_push(x:float32 = y),
