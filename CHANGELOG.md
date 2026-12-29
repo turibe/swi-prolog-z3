@@ -70,6 +70,16 @@
   uninterpreted constants, so a script that says that two of them are equal was accepted.
 - **Fixed**: an SMT-LIB2 script that declares its own sort with the name of a datatype or enumeration declared before
   raises a `permission_error`. Its sort used to become that datatype.
+- **Sorts that formulas do not have**, such as `(Seq Int)`, arrays with several indexes, or a declared sort used
+  with different parameters, now raise a `domain_error` when an SMT-LIB2 script uses them. They used to lose their parameters. The
+  C code has changed: run `make`.
+- **SMT-LIB2's names of sorts**, such as `'Int'` and `'BitVec'`, are errors in formulas and declarations. They used to
+  be uninterpreted sorts, which `z3_smtlib2/1` could not write. Use `int`, `bv(N)` and so on.
+- **Declaring a datatype or enumeration** raises a `permission_error` if its name is already used as an uninterpreted
+  sort. Its values could not be used with the constants of that sort.
+- **Fixed**: an SMT-LIB2 script can list the values of an enumeration that is already declared in another order.
+- **Fixed**: `z3_declare_datatype/2` accepted a list of constructors with an unbound or improper tail.
+- **Fixed**: the empty name `''` is refused; it used to come back from Z3 as `<null>`.
 
 ## 0.9.0 (2026-12-27)
 

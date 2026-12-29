@@ -111,6 +111,7 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
                      ]).
 
 :- use_module(library(assoc)).
+:- use_module(library(occurs), [sub_term/2]).
 :- use_module(library(ordsets)).
 :- use_module(library(pairs)).
 :- use_module(library(ugraphs), [vertices_edges_to_ugraph/3, reachable/3]).
@@ -210,10 +211,12 @@ reset_globals :-
 %  backtracking; z3_reset/0 clears it. Declaring it again with the same values, in any order, does
 %  nothing, so code that declares its enums can run more than once; with other values, it raises a
 %  `permission_error`. So does a value that is a built-in constant such as `true`, a value of another
-%  enumeration, a constant in the formulas pushed so far, or given twice.
+%  enumeration, a constant in the formulas pushed so far, or given twice, and an EnumName that those formulas
+%  use as an uninterpreted sort.
 z3_declare_enum(N,V) :- check_constant_names(V),
                         get_global_handle(H),
                         clear_undone_declarations(H),
+                        check_sort_unused(H, N),
                         z3_declare_enum(H,N,V),
                         add_datatype_functions_to_type_map(H).
 
@@ -234,14 +237,30 @@ z3_declare_datatype(Name, Constructors) :-
 %  Declares the datatypes in Datatypes, a list of Name-Constructors, together, so that they can refer
 %  to each other (see z3_declare_datatype/2 and z3_declare_datatypes/2 in z3_swi_foreign). Raises
 %  `permission_error(declare, ...)` for a constructor, recognizer or field name that is a built-in
-%  name, such as `select` or `algebraic`, or already declared.
+%  name, such as `select` or `algebraic`, or already declared, and for a datatype whose name is used as an
+%  uninterpreted sort, by the formulas pushed so far or by another datatype.
 z3_declare_datatypes(Datatypes) :-
     must_be(list, Datatypes),
     check_datatype_names(Datatypes),
     (get_global_handle(H) -> true ; new_global_handle(H)),
     clear_undone_declarations(H),
+    forall(member(Name-_, Datatypes), check_sort_unused(H, Name)),
     z3_declare_datatypes(H, Datatypes),
     add_datatype_functions_to_type_map(H).
+
+% Raises an error if a symbol declared so far has the uninterpreted sort Name: if Name became a datatype, that sort
+% would still be another one, although it is written the same.
+check_sort_unused(H, Name) :-
+    (   atom(Name),
+        z3_datatypes(H, Datatypes),
+        \+ memberchk(datatype(Name, _), Datatypes),
+        get_type_inference_map(Map),
+        assoc_to_values(Map, Types),
+        sub_term(S, Types),
+        S == Name
+    ->  permission_error(declare, datatype, Name)
+    ;   true
+    ).
 
 % With no formulas pushed, any constants and functions still declared are from formulas undone by backtracking.
 % This clears them, and their types, so that their names can be used for something else.
@@ -854,7 +873,8 @@ z3_smtlib2(String) :-
 %  z3_declare_datatypes/1, unless they already are, with the same constructors; like
 %  z3_declare_datatypes/1, this is not undone by backtracking. Fails, printing Z3's message, if
 %  String does not parse. Raises `domain_error(supported_smtlib2_operation, Name/Arity)` if String uses
-%  a Z3 operation that formulas do not have, such as `abs`, and a `permission_error` if String declares a
+%  a Z3 operation that formulas do not have, such as `abs`, `domain_error(supported_smtlib2_sort, Sort)` if it uses
+%  such a sort, as `(Seq Int)` or an array with several indexes, and a `permission_error` if String declares a
 %  function with a reserved name, such as `minus`, a constant such as `rne`, or a sort such as `regex` or with the
 %  name of a datatype declared before.
 z3_smtlib2_formulas(String, Formulas) :-
@@ -884,7 +904,7 @@ check_not_reserved(datatype(_, _)).      % missing_datatypes/4 checks these
 
 % missing_datatypes(+Handle, +Formulas, +Datatypes, -Groups): Groups is the Datatypes of a script (from
 % smtlib2_script/3) that Handle does not have, as lists to declare in order, each with z3_declare_datatypes. One that
-% Handle has must have the same constructors. If the script uses the name of one of Handle's datatypes for a sort of
+% Handle has must have the same constructors; those of an enumeration can be in any order. If the script uses the name of one of Handle's datatypes for a sort of
 % its own, that sort would become the datatype: raises a `permission_error`.
 missing_datatypes(H, Formulas, Datatypes, Groups) :-
     z3_datatypes(H, Existing),
@@ -900,6 +920,8 @@ missing_datatypes(H, Formulas, Datatypes, Groups) :-
 has_datatype(Existing, Name-Cs) :-
     memberchk(datatype(Name, Old), Existing),
     (   Old == Cs
+    ->  true
+    ;   maplist(atom, Cs), msort(Cs, Values), msort(Old, Values)
     ->  true
     ;   domain_error(datatype(Name, Old), Cs)
     ).
@@ -1416,6 +1438,16 @@ test(null_character_in_function) :-
     z3_reset,
     z3_push('f\0\b'(1) = 1 and 'f\0\c'(1) = 2, Status),
     assertion(Status == l_type_error).
+
+% Z3 gives an empty name back as <null>.
+test(empty_name, [forall(member(F, [(''):int = 3, x:('') = y]))]) :-
+    z3_reset,
+    z3_push(F, Status),
+    assertion(Status == l_type_error).
+
+test(empty_name_in_datatype, [forall(member(Name-Constructor, [''-c, p-'', p-c('':int)])), error(type_error(_, _))]) :-
+    z3_reset,
+    z3_declare_datatype(Name, [Constructor]).
 
 test(null_character_in_datatype, [forall(member(Name-Constructor, ['p\0\q'-c, p-'c\0\d'(x:int), p-c('x\0\d':int)])),
                                   error(type_error(_, _))]) :-
@@ -2339,6 +2371,36 @@ test(sort_named_as_datatype, [forall(member(S, [
     z3_declare_enum(color, [red, green]),
     z3_push_smtlib2(S).
 
+% Such sorts used to lose their parameters, so different ones became the same.
+test(unsupported_sort, [forall(member(Sort-S, [
+          '(Array Int Real Int)'-"(declare-const a (Array Int Real Int)) (assert (= (select a 1 2.0) 3))",
+          '(Seq Int)'-"(declare-const a (Seq Int)) (assert (= a a))",
+          '(Seq Int)'-"(declare-fun f ((Array Int (Seq Int))) Int) (declare-const a (Array Int (Seq Int))) (assert (= (f a) 1))",
+          'P'-"(declare-sort P 1) (declare-const a (P Int)) (declare-const b (P Bool)) (assert (= a a)) (assert (= b b))"])),
+                        error(domain_error(supported_smtlib2_sort, Sort))]) :-
+    z3_reset,
+    z3_push_smtlib2(S).
+
+test(enumeration_values_in_another_order) :-
+    z3_reset,
+    z3_declare_enum(shade, [light, dark]),
+    z3_push_smtlib2("(declare-datatypes ((shade 0)) (((dark) (light)))) (declare-const s shade) (assert (not (= s light)))"),
+    assertion(z3_is_implied(s = dark)).
+
+% An exported script could not declare these.
+test(smtlib2_sort_names, [forall(member(Name, ['Int', 'BitVec', 'Float32'])), error(domain_error(sort, Name))]) :-
+    z3_reset,
+    z3_push(not(a:array(int, Name) = b)).
+
+test(smtlib2_sort_names_datatype, [forall(member(Name, ['Int', 'BitVec', 'Float32'])),
+                                   error(permission_error(declare, datatype, Name))]) :-
+    z3_reset,
+    z3_declare_enum(Name, [yes, no]).
+
+test(smtlib2_sort_names_field, [error(domain_error(sort, 'Int'))]) :-
+    z3_reset,
+    z3_declare_datatype(d, [c(a:'Int')]).
+
 % (Z3's parser refuses bool itself.)
 test(reserved_sort_names, [forall(member(Name, [boolean, int, integer, real, string, regex, float16, float32,
                                                  float64, float128, roundingmode, float, double])),
@@ -2492,6 +2554,33 @@ test(mutual_recursion) :-
 test(reserved_name, [error(permission_error(declare, function, select))]) :-
     z3_reset,
     z3_declare_datatype(bad, [select(a:int)]).
+
+test(improper_constructor_list, [error(type_error(_, _))]) :-
+    z3_reset,
+    z3_declare_datatype(bad, [select(a:int)|other]).
+
+test(partial_constructor_list, [error(instantiation_error)]) :-
+    z3_reset,
+    z3_declare_datatype(bad, [select(a:int), other|_]).
+
+% The constants of such a sort could not be used with the datatype's values.
+test(sort_in_use, [forall(member(Declare, [z3_declare_enum, z3_declare_datatype])),
+                   error(permission_error(declare, datatype, tint))]) :-
+    z3_reset,
+    z3_push(x:tint = y),
+    call(Declare, tint, [red, green]).
+
+test(sort_in_use_by_field, [error(permission_error(declare, datatype, b))]) :-
+    z3_reset,
+    z3_declare_datatype(a, [mka(fb:b)]),
+    z3_declare_datatype(b, [b1, b2]).
+
+test(sort_use_undone) :-
+    z3_reset,
+    \+ \+ z3_push(x:tint = y),
+    z3_declare_enum(tint, [red, green]),
+    z3_push(not(x:tint = red)),
+    assertion(z3_is_implied(x = green)).
 
 % These were accepted, but algebraic(1, 2), for example, was then an error in a formula.
 test(reserved_special_form, [forall(member(Name, [algebraic, bv_numeral, mk_numeral, mk_unsigned_int64])),

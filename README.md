@@ -619,7 +619,8 @@ M = model{constants:[a=6], functions:[]}.
 ```
 
 Only the assertions in scope at the end of a script are taken; other commands, such as `check-sat`,
-are ignored. A script that uses a Z3 operation formulas do not have, such as `abs`, raises a `domain_error`.
+are ignored. A script that uses a Z3 operation formulas do not have, such as `abs`, raises a `domain_error`;
+so does one that uses such a sort, as `(Seq Int)` or an array with several indexes.
 Enumeration sorts (`declare-datatypes` whose constructors have no arguments) are
 declared as by `z3_declare_enum/2`, and other datatypes as by `z3_declare_datatypes/1`. A script cannot
 declare a sort of its own with the name of a datatype declared before. At the lower level,
@@ -655,7 +656,7 @@ constants or functions (with the arities shown, where they matter).
 - Sort names, in `Term:Sort` and declarations: `int` or `integer`, `real`, `bool` or `boolean`, `bv(N)`,
   `string`, `regex`, `array(IndexSort, ValueSort)`, `float16`, `float32`, `float64`, `float128`, `fp(Ebits, Sbits)`,
   `roundingmode`, and the names of declared enumeration sorts. `float` and `double` are errors (they
-  used to mean `real`).
+  used to mean `real`), and so are SMT-LIB2's names, such as `'Int'` or `'BitVec'`.
   Any other atom names an uninterpreted sort.
   [examples/uninterpreted_functions.pl](examples/uninterpreted_functions.pl) has worked examples of
   uninterpreted sorts and functions. Run it with `./examples/uninterpreted_functions.pl`.
