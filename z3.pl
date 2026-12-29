@@ -2160,6 +2160,13 @@ test(different_names) :-
     msort(['λx' = 1, 'λy' = 2, 'é' = 3, '😀' = 4], Expected),
     assertion(Cs == Expected).
 
+test(many_names) :-
+    z3_reset,
+    findall(X:int = I, (between(1, 200, I), atom_concat('λ', I, X)), Equalities),
+    F =.. [and|Equalities],
+    z3_push(F),
+    assertion(z3_is_implied('λ1' + 'λ200' = 201)).
+
 test(functions) :-
     z3_reset,
     z3_push('λ'(1) = 2 and 'μ'(1) = 3),

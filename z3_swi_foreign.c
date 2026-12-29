@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <stdatomic.h>
 #include <pthread.h>
+#include <wchar.h>
 #include <time.h>
 #include <limits.h>
 #include <math.h>
@@ -84,19 +85,53 @@ static void message(const char *prefix, const char *format, ...) {
   Names of constants, functions and sorts are given to Z3, and read from it, as UTF-8. Every name must go
   through these functions: the plain ones (PL_get_atom_chars, PL_atom_nchars, PL_new_atom and so on) are for
   Latin-1, and give NULL, or the raw wide characters, for an atom that has others.
-  BUF_STACK keeps each string until the foreign predicate returns, so it survives converting subterms.
+  A string from get_atom_utf8 or atom_utf8 is valid until the current predicate unlocks its handle, so it
+  survives converting subterms. (PL_get_nchars's BUF_STACK would not do: its strings can pile up over many
+  calls, and SWI-Prolog then prints a C backtrace.)
 */
+static _Thread_local char **converted_names = NULL;     // from PL_malloc
+static _Thread_local size_t num_converted_names = 0, max_converted_names = 0;
 
-// The text of the atom in t. Fails, without an exception, if t is not an atom, or has a null character.
-static bool get_atom_utf8(term_t t, char **s) {
-  return PL_get_nchars(t, NULL, s, CVT_ATOM | BUF_STACK | REP_UTF8);
+static void free_converted_names(void) {
+  for (size_t i = 0; i < num_converted_names; i++) PL_free(converted_names[i]);
+  free(converted_names);
+  converted_names = NULL;
+  num_converted_names = max_converted_names = 0;
 }
 
 // The text of a. Never NULL: an atom without text, such as a handle, gives a name nothing else has.
 static const char *atom_utf8(atom_t a) {
+  const char *chars = PL_atom_nchars(a, NULL);     // the atom's own text; NULL if it has wide characters
+  if (chars != NULL) {
+    const char *c = chars;
+    while (*c != '\0' && (unsigned char) *c < 0x80) c++;
+    if (*c == '\0') return chars;                   // ASCII: no conversion needed
+  }
+  if (num_converted_names == max_converted_names) {
+    size_t new_max = max_converted_names == 0 ? 16 : 2 * max_converted_names;
+    char **grown = realloc(converted_names, new_max * sizeof(char *));
+    if (grown == NULL) return "<no memory>";
+    converted_names = grown;
+    max_converted_names = new_max;
+  }
   size_t len;
   char *s;
-  return PL_atom_mbchars(a, &len, &s, BUF_STACK | REP_UTF8) ? s : "<no text>";
+  if (!PL_atom_mbchars(a, &len, &s, BUF_MALLOC | REP_UTF8)) return "<no text>";
+  converted_names[num_converted_names++] = s;
+  return s;
+}
+
+// The text of the atom in t. Fails, without an exception, if t is not an atom, or has a null character.
+static bool get_atom_utf8(term_t t, const char **s) {
+  atom_t a;
+  size_t len;
+  if (!PL_get_atom(t, &a) || !PL_is_atom(t)) return false;
+  const char *latin1 = PL_atom_nchars(a, &len);
+  if (latin1 != NULL && strlen(latin1) != len) return false;
+  const wchar_t *wide = latin1 == NULL ? PL_atom_wchars(a, &len) : NULL;
+  if (wide != NULL && wcslen(wide) != len) return false;
+  *s = atom_utf8(a);
+  return true;
 }
 
 static atom_t new_atom_utf8(const char *s) {
@@ -238,6 +273,7 @@ typedef struct ModelStruct *model_ref;
   An AST used after that needs its own reference: the declaration maps and the solver take theirs,
   z3_ast blobs take one in acquire_obj_blob, and initialize_handle takes one for the sorts in the handle.
 */
+static _Thread_local int locks_held = 0; // more than one if a signal handler uses another handle meanwhile
 static _Thread_local handle current_handle = NULL; // the handle this thread locked last
 
 // Keeps a until the current handle is unlocked, and returns it. a can be NULL, after an error.
@@ -501,6 +537,7 @@ static int lock_handle(term_t t, handle *hp) {
   }
   drain_pending(h);
   enter_handle(h);
+  locks_held++;
   *hp = h;
   return TRUE;
 }
@@ -508,6 +545,7 @@ static int lock_handle(term_t t, handle *hp) {
 static void unlock_handle(handle h) {
   leave_handle(h);
   pthread_mutex_unlock(&h->lock);
+  if (--locks_held == 0) free_converted_names();
 }
 
 /*
@@ -1148,7 +1186,7 @@ Z3_symbol mk_symbol(Z3_context ctx, term_t pl_term) {
 
   switch (term_type) {
   case PL_ATOM: {
-    char *chars;
+    const char *chars;
     int res = get_atom_utf8(pl_term, &chars);
     if (!res) return NULL;
     DEBUG("mk_symbol got atom %s\n", chars);
@@ -1167,7 +1205,7 @@ Z3_symbol mk_symbol(Z3_context ctx, term_t pl_term) {
   }
   case PL_STRING: {
     char *string;
-    int res = PL_get_nchars(pl_term, NULL, &string, CVT_STRING | BUF_STACK | REP_UTF8);
+    int res = PL_get_nchars(pl_term, NULL, &string, CVT_STRING | REP_UTF8);
     if (!res) return NULL;
     Z3_symbol s = Z3_mk_string_symbol(ctx, string);
     return s;
@@ -1335,7 +1373,7 @@ static foreign_t z3_declare_enum_foreign_locked(handle h, term_t handle_term, te
 
   Z3_context ctx = h->ctx;
 
-  char * sort_name_string;
+  const char * sort_name_string;
   if (!get_atom_utf8(sort_name_term, &sort_name_string)) {
     if (PL_is_variable(sort_name_term)) return PL_instantiation_error(sort_name_term);
     return PL_type_error("atom", sort_name_term);
@@ -1777,7 +1815,7 @@ static foreign_t z3_remove_declaration_foreign_locked(handle h, term_t handle_te
   int rval = TRUE;
   (void) rval; (void) handle_term;
   int arity;
-  char *name_string;
+  const char *name_string;
   if (!get_atom_utf8(name_term, &name_string)) {
     if (PL_is_variable(name_term)) return PL_instantiation_error(name_term);
     return PL_type_error("atom", name_term);
@@ -3807,7 +3845,7 @@ Z3_sort mk_sort(handle h, term_t expression) {
   Z3_context ctx = h->ctx;
   switch (PL_term_type(expression)) {
   case PL_ATOM: {
-    char *name_string;
+    const char *name_string;
     int res = get_atom_utf8(expression, &name_string);
     if (!res) {
       return NULL;
@@ -4638,7 +4676,7 @@ static Z3_ast quantifier_from_term(const handle h, decl_map declaration_map, con
   Z3_ast result = NULL;
   int ok = TRUE;
   for (size_t i = 0; ok && PL_get_list(tail, head, tail); i++) {
-    atom_t functor_name; size_t functor_arity; char *chars; atom_t a;
+    atom_t functor_name; size_t functor_arity; const char *chars; atom_t a;
     ok = PL_get_name_arity(head, &functor_name, &functor_arity) && functor_arity == 2
       && strcmp(atom_utf8(functor_name), ":") == 0
       && PL_get_arg(1, head, name) && PL_get_arg(2, head, sort_term)
@@ -4703,7 +4741,7 @@ static Z3_ast fp_value_from_term(const handle h, decl_map declaration_map, const
   if (!PL_get_arg(1, formula, value) || !PL_get_arg(2, formula, sort_term)) return NULL;
   Z3_sort sort = fp_sort_from_term(h, sort_term, "fp_value");
   if (sort == NULL) return NULL;
-  char *name;
+  const char *name;
   if (get_atom_utf8(value, &name)) {
     if (strcmp(name, "nan") == 0) return Z3_mk_fpa_nan(ctx, sort);
     if (strcmp(name, "inf") == 0) return Z3_mk_fpa_inf(ctx, sort, false);
@@ -4800,7 +4838,7 @@ Z3_ast term_to_ast(const handle h, decl_map declaration_map, const term_t formul
 
   // ********************************************* atom, string, integer cases ****************************************/
   case PL_ATOM: {
-    char *atom_string;
+    const char *atom_string;
     int res = get_atom_utf8(formula, &atom_string);
     if (!res) {
       return NULL;
@@ -5365,7 +5403,7 @@ static foreign_t map_test_foreign_locked(handle h, term_t handle_term, term_t st
   (void) rval; (void) handle_term;
 
   if (!PL_is_atom(string_atom)) return FALSE;
-  char *name_string;
+  const char *name_string;
   rval = get_atom_utf8(string_atom, &name_string);
   if (!rval) return rval;
   

@@ -9,9 +9,7 @@
 %% Blocks allocated by SWI-Prolog's PL_malloc_uncollectable are not counted, even when the call came
 %% from z3_swi_foreign.so: SWI-Prolog uses it for permanent tables (functors, and the atom table, which
 %% grows when the C code creates blobs) that `leaks` cannot see it still references. They are listed
-%% in the summary. SWI-Prolog also leaves a few such blocks from startup. Nor is a string buffer that
-%% SWI-Prolog allocates once per thread and reuses (findBuffer, for text got with BUF_STACK) counted, as long
-%% as there is only one: a buffer leaked at each call would show as more.
+%% in the summary. SWI-Prolog also leaves a few such blocks from startup.
 %%
 %% Needs MallocStackLogging=1 in the environment when swipl starts, so leaks can show call stacks;
 %% the make target sets it. Usage: MallocStackLogging=1 swipl -q test/leaks.pl [Iterations]
@@ -239,7 +237,7 @@ check_report(Report) :-
     length(SwiTables, NT),
     length(Ours, NO),
     nb_getval(leaks_report_file, File),
-    format("~d leak stacks: ~d are SWI-Prolog tables or its string buffer, not counted.~n", [NS, NT]),
+    format("~d leak stacks: ~d are SWI-Prolog tables (PL_malloc_uncollectable), not counted.~n", [NS, NT]),
     (   Ours == []
     ->  format("OK: none of the other ~d leak stacks involve z3_swi_foreign.so.~n", [NS - NT])
     ;   format("FAIL: ~d of ~d leak stacks involve z3_swi_foreign.so:~n~n", [NO, NS]),
@@ -268,10 +266,7 @@ take_section([L|Ls], Body, Rest) :-
 % The section header names the allocating function, as in
 % "STACK OF 2 INSTANCES OF 'ROOT LEAK: <malloc in PL_malloc_uncollectable>':".
 swi_table_section([Header|_]) :-
-    sub_string(Header, _, _, _, " in PL_malloc_uncollectable>"), !.
-swi_table_section([Header|_]) :-
-    sub_string(Header, 0, _, _, "STACK OF 1 INSTANCE OF "),
-    sub_string(Header, _, _, _, "<malloc in findBuffer>").
+    sub_string(Header, _, _, _, " in PL_malloc_uncollectable>").
 
 % A stack frame line looks like "3   z3_swi_foreign.so   0x100e98d0c term_to_ast + 524".
 project_section(Section) :-
