@@ -39,6 +39,10 @@
 - **Fixed**: `z3_push_and_print/2` gives `l_type_error` for an ill-typed formula, rather than an assertion error.
 - **Fixed**, in the stateful REPL: `implied/1` and `consistent/1` failed for a quantifier whose variables are not
   in alphabetical order, and `explain/2` could give the same formula twice.
+- **Fixed**, in the stateful REPL: `implied/1` and `consistent/1` failed for formulas with a sort inside, such as
+  `const_array(int, 0)`; an `add/1` that raised an error could leave symbols declared, so that a later one failed;
+  and `save_formulas/1` lost the link between formulas that share a Prolog variable (files saved before do not have
+  it).
 - **Fixed**: `z3_declare_enum/2` could crash if a datatype of the same name had been rejected. It now raises a
   `permission_error`. The C code has changed: run `make`.
 

@@ -33,6 +33,7 @@ Utilities shared by z3.pl and stateful_repl.pl
                   mappable_symbol/1,
                   builtin_constant/1,
                   algebraic_value/1,
+                  parameters/2,
                   quantifier/3
                   ]).
 
@@ -157,7 +158,10 @@ ground_version(C, XG:T, Result) :- compound(C), C = X:T, !,
 ground_version(X, G, Result) :- compound(X),
                                 functor(X, F, Arity),
                                 X =.. [F|Rest],
-                                ground_list(Rest, Grest, R),
+                                (   parameters(X, Parameters)
+                                ->  ground_arguments(Rest, 1, Parameters, Grest, R)
+                                ;   ground_list(Rest, Grest, R)
+                                ),
                                 G =.. [F|Grest],
                                 (mappable_symbol(F) ->
                                     ord_add_element(R, F/Arity, Result)
@@ -180,6 +184,18 @@ remove_type_annotations(Q, Q1) :- quantifier(Q, Vars, Body), !,
                                   Q1 =.. [F, Vars1, Body1].
 remove_type_annotations(X:_T, X1) :- !, remove_type_annotations(X, X1).   % X can be annotated too: (a:int):int
 remove_type_annotations(F, F1) :- compound(F), !, mapargs(remove_type_annotations, F, F1).
+
+% Like ground_list/3, but the arguments at the positions in Parameters, such as sorts, are not terms: the names
+% in them are not symbols to declare.
+ground_arguments([], _, _, [], S) :- ord_empty(S).
+ground_arguments([A|As], I, Parameters, [G|Gs], Result) :-
+    (   memberchk(I, Parameters), ground(A)
+    ->  G = A, ord_empty(S)
+    ;   ground_version(A, G, S)
+    ),
+    I1 is I + 1,
+    ground_arguments(As, I1, Parameters, Gs, Rest),
+    ord_union(S, Rest, Result).
 
 ground_list([], [], S) :- ord_empty(S).
 ground_list([F|Rest], [FG|Grest], Result) :- ground_version(F, FG, GFG), ground_list(Rest, Grest, Arest), ord_union(GFG, Arest, Result).
