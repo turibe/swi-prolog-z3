@@ -22,6 +22,9 @@
   `z3_smtlib2/1`.
 - **Fixed**: unifying a Prolog variable that stands for a Z3 constant with a value or variable of another sort, as
   in `z3_push(X:int > 3), X = "abc"`, now fails. It used to succeed, and drop the constraints on the variable.
+- **Fractions in models are Prolog rationals**, such as `1r3`; they used to be terms such as `1/3`, which mean
+  integer division, and so 0, when used in a formula. `z3_label/1` could go on forever because of that. Code
+  that matches such a value with `N/D` can use `rational(V, N, D)` instead. The C code has changed: run `make`.
 - **Fixed**: `z3_declare_enum/2` could crash if a datatype of the same name had been rejected. It now raises a
   `permission_error`. The C code has changed: run `make`.
 

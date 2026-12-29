@@ -93,6 +93,9 @@ true.
 M = model{constants:[a=2, b=1], functions:[f(2)=4, f(4)=5, (f/1=else)=2]}.
 ```
 
+A fraction in a model is a Prolog rational, such as `1r3`, which means the same in a formula: `1/3` would be
+integer division there, and so 0.
+
 With nonlinear real arithmetic, a model can contain irrational values. These appear as
 `algebraic(Approx, root(Coefficients, Index))`: `Approx` is a float, and the exact value is the
 `Index`-th smallest real root of the polynomial with integer `Coefficients`, lowest degree first:

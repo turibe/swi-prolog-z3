@@ -2639,26 +2639,11 @@ static foreign_t ast_to_term_scoped(const Z3_context ctx, Z3_ast ast, term_t ter
       DEBUG("got numeral %lld\n", i);
       return PL_unify_int64(term, i);
     }
-    int64_t num, den;
-    if (Z3_get_numeral_rational_int64(ctx, ast, &num, &den)) {
-      functor_t div = PL_new_functor(PL_new_atom("/"), 2); // how to construct a Prolog rational in C?
-      term_t t = PL_new_term_refs(3);
-      term_t t1 = t + 1;
-      term_t t2 = t + 2;
-      int res = PL_put_int64(t1, num);
-      if (!res) return res;
-      res = PL_put_int64(t2, den);
-      if (!res) return res;
-      res = PL_cons_functor(t, div, t1, t2);
-      if (!res) {
-        ERROR("error calling PL_cons_functor");
-        return FALSE;
-      }
-      return PL_unify(term, t);
-    }
-    if (Z3_get_numeral_small(ctx, ast, &num, &den)) {
-      ERROR("numeral_small succeeded were numeral_rational_int64 did not\n");
-      return FALSE;
+    Z3_sort_kind kind = Z3_get_sort_kind(ctx, Z3_get_sort(ctx, ast));
+    if (kind == Z3_REAL_SORT || kind == Z3_INT_SORT) {
+      // A fraction as a rational, such as 1r3: the term 1/3 would mean integer division in a formula.
+      term_t value = PL_new_term_ref();
+      return exact_number_term(ctx, ast, value) && PL_unify(term, value);
     }
     Z3_string str = Z3_get_numeral_string(ctx, ast);
     DEBUG("Handling numeral term %s\n", str);
