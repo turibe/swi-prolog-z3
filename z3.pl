@@ -90,6 +90,7 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
 :- use_module(z3_utils, [
                   ground_version/3,
                   remove_type_annotations/2,
+                  remove_compound_annotations/2,
                   reset_var_counts/0,
                   reserve_var_names/1,
                   valid_status_list/1,
@@ -439,7 +440,8 @@ z3_optimize(Objectives, Model) :-
     maplist([O, V, O = V]>>true, Objectives, Values, Pairs),
     Model = Model0.put(objectives, Pairs).
 
-optimal_model(Objectives, Model, Values) :-
+optimal_model(Objectives0, Model, Values) :-
+    z3_expand_term(Objectives0, Objectives),
     maplist(objective_formula, Objectives, Formulas),
     Conjunction =.. [and, true | Formulas],
     push_formula(Conjunction, types_only, l_true),  % types and declares the objectives' symbols
@@ -498,7 +500,7 @@ z3_minimal_core(Formulas, Core) :-
     z3_unsat_core(Formulas, Core0),
     (   Core0 == []
     ->  Core = []                                % the pushed formulas are inconsistent by themselves
-    ;   z3_explain(Core0, Core)
+    ;   typed_quickxplain(explain, Formulas, Core0, Core, _)
     ).
 
 %! z3_explain(+Formulas, -Core) is semidet.
@@ -515,7 +517,7 @@ z3_minimal_core(Formulas, Core) :-
 %  subset is taken to be consistent. Core is still inconsistent, but it may then have formulas that are
 %  not needed. z3_explain/3 tells whether that can be so.
 z3_explain(Formulas, Core) :-
-    typed_quickxplain(explain, Formulas, Core, _).
+    typed_quickxplain(explain, Formulas, Formulas, Core, _).
 
 %! z3_explain(+Formulas, -Core, ?Minimal) is semidet.
 %  Like z3_explain/2, but Minimal is `yes` if Core is known to be minimal, and `unknown` if not, because
@@ -524,7 +526,7 @@ z3_explain(Formulas, Core) :-
 %  cores known to be minimal.
 z3_explain(Formulas, Core, Minimal) :-
     must_be((var; oneof([yes, unknown])), Minimal),
-    typed_quickxplain(explain_minimal, Formulas, Core, Known),
+    typed_quickxplain(explain_minimal, Formulas, Formulas, Core, Known),
     Minimal = Known.
 
 %! z3_relax(+Formulas, -Kept) is det.
@@ -538,29 +540,32 @@ z3_explain(Formulas, Core, Minimal) :-
 %  If Z3 cannot decide whether some subset is consistent, the subset is taken to be consistent, so Kept is
 %  then only not known to be inconsistent.
 z3_relax(Formulas, Kept) :-
-    typed_quickxplain(relax, Formulas, Kept, _).
+    typed_quickxplain(relax, Formulas, Formulas, Kept, _).
 
-% Runs QuickXplain on Formulas, typed together first. Mode is explain, relax, or explain_minimal, which
+% Runs QuickXplain on Formulas, with all of AllFormulas typed together first. AllFormulas has Formulas, and can
+% have others that give their symbols types. Mode is explain, relax, or explain_minimal, which
 % also gives Minimal: yes, or unknown if undecided checks may have left formulas that are not needed. QuickXplain runs on
 % numbered formulas inside findall_undone/3, which undoes the pushes; only the numbers come out, so
 % Formulas, which may contain Prolog variables, are not copied.
-typed_quickxplain(Mode, Formulas, Result, Minimal) :-
+typed_quickxplain(Mode, AllFormulas, Formulas, Result, Minimal) :-
     must_be(list, Formulas),
     length(Formulas, N),
     numlist(0, N, [0|Is]),                           % numlist(1, 0, _) fails, so start from 0
     pairs_keys_values(Numbered, Is, Formulas),
-    findall_undone(Numbers-Known, quickxplain_numbers(Mode, Formulas, Numbered, Numbers, Known), Found),
+    findall_undone(Numbers-Known, quickxplain_numbers(Mode, AllFormulas, Numbered, Numbers, Known), Found),
     Found = [Numbers-Minimal],
     % Not findall/3, which would copy: the result must be the caller's own terms, in their order.
     include([I-_]>>memberchk(I, Numbers), Numbered, Chosen),
     pairs_values(Chosen, Result).
 
-quickxplain_numbers(Mode, Formulas, Numbered, Numbers, Minimal) :-
-    Conjunction =.. [and, true | Formulas],
-    (   push_formula(Conjunction, types_only, l_true)    % types and declares all the symbols together
+quickxplain_numbers(Mode, AllFormulas, Numbered, Numbers, Minimal) :-
+    All =.. [and, true | AllFormulas],
+    (   push_formula(All, types_only, l_true)            % types and declares all the symbols together
     ->  true
-    ;   type_error(well_typed_formulas, Formulas)
+    ;   type_error(well_typed_formulas, AllFormulas)
     ),
+    pairs_values(Numbered, Formulas),
+    Conjunction =.. [and, true | Formulas],
     Seen = undecided(no),                                % becomes undecided(yes) if a check is undecided
     (   \+ push_consistent(Seen, 0-true)
     ->  Chosen = []                                      % the pushed formulas are inconsistent by themselves
@@ -760,7 +765,9 @@ z3_eval_list(L, Completion, Result) :- must_be(list, L),
                                        get_global_handle(S),
                                        z3_check(S, l_true),
                                        replace_var_attributes(L, L0),
-                                       maplist(typed_numerals, L0, L1),
+                                       maplist(z3_expand_term, L0, Expanded),
+                                       maplist(typed_numerals, Expanded, Typed),
+                                       maplist(remove_compound_annotations, Typed, L1),
                                        setup_call_cleanup(
                                            z3_get_model(S, Model),
                                            maplist({Model, Completion}/[X]>>z3_model_eval(S, Model, X, Completion), L1, Result),
@@ -1342,6 +1349,38 @@ test(sort_aliases) :-
 test(push_and_print_type_error, [true(R == l_type_error)]) :-
     z3_reset,
     z3_push_and_print(x:int = true, R).
+
+% Macros and quantifiers are expanded inside each other too.
+test(nested_expansion, [forall(member(F, [forall([x:int], exists([y], y > x)),
+                                          forall([x:int], implies(isoneof(x, 1, 2), x < 3)),
+                                          forall([x:int], exists([y], alldifferent(x, y))),
+                                          isoneof(ite(isoneof(b:int, 1, 2), 1, 2), 2, 3)]))]) :-
+    z3_reset,
+    z3_push(F).
+
+% z3_eval/2 takes the same expressions as z3_push/1.
+test(eval_annotated_function, [true(V == 5)]) :-
+    z3_reset,
+    z3_push(f(a:int):int = 5),
+    z3_eval(f(a:int):int, V).
+
+test(eval_macros, [true(Vs == [true, false, 2, 3])]) :-
+    z3_reset,
+    z3_push(a:int = 1 and X:int = 2),
+    z3_eval([alldifferent(a, X), isoneof(X, a, 3), X:int, a + (X:int)], Vs).
+
+% The annotation of a constant that is not in the formulas gives its sort.
+test(eval_new_constant, [forall(member(Sort-Value, [string-"", int-0, bool-false])), true(V == Value)]) :-
+    z3_reset,
+    z3_push(a:int = 1),
+    z3_eval(new:Sort, true, V).
+
+test(optimize_macros) :-
+    z3_reset,
+    z3_push(x:int >= 0 and x < 9),
+    z3_optimize([soft(isoneof(x, 3, 4)), soft(alldifferent(x, 3), 2)], M),
+    assertion(memberchk(x = 4, M.constants)),
+    assertion(M.objectives = [soft(isoneof(x, 3, 4)) = _, soft(alldifferent(x, 3), 2) = _]).
 
 :- end_tests(attribute).
 
@@ -1946,6 +1985,16 @@ test(random_relax_maximal, [setup(set_random(seed(4)))]) :-
 :- end_tests(z3pl_cores).
 
 % z3_optimize/2.
+
+% A sort annotation in a formula outside the core gives the core's symbols their sorts.
+:- begin_tests(z3pl_minimal_core_types, [setup(reset_globals), cleanup(free_globals)]).
+
+test(annotation_outside_core) :-
+    z3_reset,
+    z3_minimal_core([x:bv(8) = z, bvugt(x, 5), bvult(x, 3)], Core),
+    assertion(Core == [bvugt(x, 5), bvult(x, 3)]).
+
+:- end_tests(z3pl_minimal_core_types).
 
 :- begin_tests(z3pl_optimize, [setup(reset_globals), cleanup(free_globals)]).
 

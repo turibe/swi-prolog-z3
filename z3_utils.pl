@@ -5,6 +5,7 @@
               ground_version/3,
               print_declarations/1,
               remove_type_annotations/2,
+              remove_compound_annotations/2,   % the same, but keeps those of constants
               reset_var_counts/0,  % internal attribute variables count
               reserve_var_names/1, % +Names: do not give these names to new variables
               valid_status/1,
@@ -185,6 +186,23 @@ remove_type_annotations(Q, Q1) :- quantifier(Q, Vars, Body), !,
 remove_type_annotations(X:_T, X1) :- !, remove_type_annotations(X, X1).   % X can be annotated too: (a:int):int
 remove_type_annotations(F, F1) :- compound(F), !, mapargs(remove_type_annotations, F, F1).
 
+%! remove_compound_annotations(+Term, -TermOut)
+%  Like remove_type_annotations/2, but keeps the annotations of atoms, as in x:int, which the C code accepts: they
+%  matter for a constant that has not been declared.
+remove_compound_annotations(X, X) :- \+ compound(X), !.          % an unbound variable is an error in the C code
+remove_compound_annotations(X:T, Y) :- !,
+                                  remove_compound_annotations(X, X1),
+                                  (   atom(X1), nonvar(T)
+                                  ->  Y = X1:T
+                                  ;   Y = X1
+                                  ).
+remove_compound_annotations(Q, Q1) :- quantifier(Q, Vars, Body), !,
+                                  maplist([N:S, N:S]>>ground_sort(S), Vars, Vars1),
+                                  remove_compound_annotations(Body, Body1),
+                                  Q =.. [F, _, _],
+                                  Q1 =.. [F, Vars1, Body1].
+remove_compound_annotations(X, Y) :- mapargs(remove_compound_annotations, X, Y).
+
 % Like ground_list/3, but the arguments at the positions in Parameters, such as sorts, are not terms: the names
 % in them are not symbols to declare.
 ground_arguments([], _, _, [], S) :- ord_empty(S).
@@ -257,17 +275,21 @@ z3_enum_declarations_assoc(H, M) :-
     z3_enum_declarations(H, L),
     add_enums(L, t, M).                                   
 
+% mapsubterms/3 does not look inside the terms that this rewrites, so each clause expands the subterms itself.
 % Gives each unannotated bound variable of a quantifier an unknown sort, x:_, for type inference to fill in.
 expand_macros(Q, R) :- quantifier(Q, Vars, Body), !,
                        maplist([V, V1]>>(V = _:_ -> V1 = V ; V1 = V:_), Vars, Vars1),
                        Q =.. [F, _, _],
-                       R =.. [F, Vars1, Body].
+                       z3_expand_term(Body, Body1),
+                       R =.. [F, Vars1, Body1].
 expand_macros(F, R) :- functor(F, isoneof, _N), !,
-                       F =.. [isoneof | [X | Rest]],
+                       F =.. [isoneof | Args],
+                       maplist(z3_expand_term, Args, [X | Rest]),
                        maplist({X}/[V,X=V]>>true, Rest, L),
                        R =.. [or | L].
 expand_macros(F, R) :- functor(F, alldifferent, _N), !,
-                       F =.. [alldifferent | Rest],
+                       F =.. [alldifferent | Args],
+                       maplist(z3_expand_term, Args, Rest),
                        R =.. [distinct | Rest].
 %% The Prolog C interface does not have a way to deconstruct rationals.
 %% One solution is to do it here. Another is to call Prolog from the C code, see z3_swi_foreign.c

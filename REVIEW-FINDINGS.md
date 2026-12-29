@@ -4,7 +4,7 @@ Findings of a code review of `main` at commit `6b1f9ef` (2026-12-28). Line numbe
 review read the code without running it, so an open finding is **unconfirmed** unless it says otherwise:
 reproduce it before fixing it. When one is fixed, tick its box and say where.
 
-Fixed: 17 of 24. (Items 23 and 24 were found while fixing others.)
+Fixed: 20 of 24. (Items 23 and 24 were found while fixing others.)
 
 ## Crashes and hangs
 
@@ -68,10 +68,10 @@ Fixed: 17 of 24. (Items 23 and 24 were found while fixing others.)
 
 ## Valid input rejected, or the wrong error
 
-- [ ] **11. Macros and nested quantifiers in a quantifier's body are not expanded** (`z3_utils.pl:226`).
+- [x] **11. Macros and nested quantifiers in a quantifier's body are not expanded** (`z3_utils.pl:226`). Fixed on
+  branch `expand-and-annotate`.
   - Examples, both `l_type_error`: `z3_push(forall([x:int], exists([y], y > x)), S)` and
     `z3_push(forall([x:int], implies(isoneof(x, 1, 2), x < 3)), S)`.
-  - Fix: in the quantifier clause of `expand_macros/2`, expand the body with `z3_expand_term/2`.
 - [ ] **12. Whole-number reals inside compound model values cannot be used again** (`z3_swi_foreign.c:2628`).
   - 2.0 comes back as the integer 2, which type inference rejects inside a datatype term or an array.
   - Example: with `point(x:real, y:real)` declared, the model value of `p:point = point(1.0, 2.0)` is
@@ -82,15 +82,14 @@ Fixed: 17 of 24. (Items 23 and 24 were found while fixing others.)
   - `attr_unify_hook/2` calls `add_z3_attribute/2`, which `z3.pl` does not import, and which would make a new
     name anyway.
   - Example: `dif(Y, 1), z3_push(X:int > 3), X = Y`.
-- [ ] **14. `z3_minimal_core/2` loses sort annotations outside the core** (`z3.pl:484`).
+- [x] **14. `z3_minimal_core/2` loses sort annotations outside the core** (`z3.pl:484`). Fixed on
+  branch `expand-and-annotate`.
   - Example: `z3_minimal_core([x:bv(8) = z, bvugt(x, 5), bvult(x, 3)], Core)` raises a `type_error`.
-  - Fix: type and declare all the formulas together before minimizing, as `z3_explain/2` does.
-- [ ] **15. `z3_eval/2` rejects macros and annotated compound terms** (`z3.pl:746`).
+- [x] **15. `z3_eval/2` rejects macros and annotated compound terms** (`z3.pl:746`). Fixed on
+  branch `expand-and-annotate`.
   - `z3_optimize/2` (`z3.pl:429`) does not expand macros in its objectives either.
   - Examples: after `z3_push(f(a:int):int = 5)`, `z3_eval(f(a:int):int, V)`; `z3_eval(alldifferent(a, b), V)`;
     `z3_optimize([soft(isoneof(x:int, 1, 2))], M)`.
-  - Fix: apply `z3_expand_term/2` and `remove_type_annotations/2` in `z3_eval_list/3`, and expand the
-    objectives in `optimal_model/3`.
 - [x] **16. The sort names `integer` and `boolean` do not work** (`type_inference.pl:308`). Fixed in
   PR #76.
   - The README lists them as aliases, but `z3_push(x:integer > 3, S)` gives `l_type_error`.
@@ -102,8 +101,8 @@ Fixed: 17 of 24. (Items 23 and 24 were found while fixing others.)
 
 ## Stateful REPL
 
-- [x] **18. `implied/1` and `consistent/1` fail for new formulas with sort arguments** (`z3_utils.pl:123`). Fixed on
-  branch `repl-fixes`.
+- [x] **18. `implied/1` and `consistent/1` fail for new formulas with sort arguments** (`z3_utils.pl:123`). Fixed in
+  PR #77.
   - `ground_version/3` reports sorts such as `int` as symbols; they are never declared, so `undo_push/1` fails
     to remove them (`stateful_repl.pl:207`).
   - Example: after `reset`, `implied(select(const_array(int, 0), 3) = 0)`.
@@ -111,11 +110,11 @@ Fixed: 17 of 24. (Items 23 and 24 were found while fixing others.)
   PR #76.
   - `ground_version/3` passes an unsorted list to `ord_subtract/3`.
   - Example: `implied(forall([y:int, x:int], x + y = y + x))`.
-- [x] **20. An `add/1` that raises an error can leave symbols declared** (`stateful_repl.pl:186`). Fixed on
-  branch `repl-fixes`.
+- [x] **20. An `add/1` that raises an error can leave symbols declared** (`stateful_repl.pl:186`). Fixed in
+  PR #77.
   - Example: `add(a:int = 1 and x = bvadd(y, z))` raises an error, and `add(a:real = 1.5)` then fails.
-- [x] **21. Saving and reloading loses the link between formulas that share a variable** (`stateful_repl.pl:430`). Fixed on
-  branch `repl-fixes`.
+- [x] **21. Saving and reloading loses the link between formulas that share a variable** (`stateful_repl.pl:430`). Fixed in
+  PR #77.
   - Example: `add(X:int > 3), add(X < p:int), save_formulas(File), reset, add_formulas(File)`: `implied(p > 4)`
     holds before, and not after.
 - [x] **22. `explain/2` can return a core with duplicates** (`stateful_repl.pl:411`). Fixed in
