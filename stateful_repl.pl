@@ -181,18 +181,32 @@ push_formula(Formula, NewMap, NewSymbols, Status) :-
      fail
      ),
     !, %% commit to first solution
-    exclude(>>({OldAssoc}/[X], get_assoc(X, OldAssoc, _Y)), Symbols, NewSymbols),
+    exclude(>>({OldAssoc}/[X], get_assoc(X, OldAssoc, _)), Symbols, NewSymbols0),
+    include(>>({NewMap}/[X], get_assoc(X, NewMap, _)), NewSymbols0, NewSymbols),   % only these are declared
     get_repl_handle(Handle),
-    z3_declare_types_for_symbols(Handle, NewSymbols, NewMap),
+    declare_symbols(NewSymbols, Handle, NewMap),
     z3_solver_push(Handle, _),
-    remove_type_annotations(FGtyped, FG_notypes),
-    catch(( z3_assert(Handle, FG_notypes) -> z3_check(Handle, Status) ; Status = not_asserted ),
+    catch(( remove_type_annotations(FGtyped, FG_notypes), z3_assert(Handle, FG_notypes)
+          ->  z3_check(Handle, Status)
+          ;   Status = not_asserted
+          ),
           Error,
           ( undo_push(NewSymbols), throw(Error) )),
     (   Status == not_asserted
     ->  undo_push(NewSymbols),
         fail
     ;   true
+    ).
+
+% Declares Symbols with their types in Map. If one cannot be declared (it raises an error if, for example, the
+% width of a bit vector is still unknown), removes the declarations already made.
+declare_symbols([], _, _).
+declare_symbols([X|Xs], Handle, Map) :-
+    z3_declare_types_for_symbols(Handle, [X], Map),
+    (   catch(declare_symbols(Xs, Handle, Map), Error, ( remove_one(Handle, X), throw(Error) ))
+    ->  true
+    ;   remove_one(Handle, X),
+        fail
     ).
 
 % Pops the scope push_formula/4 pushed, and removes the declarations it added.
@@ -431,10 +445,24 @@ include_positions([F|Fs], I, Positions, Subset) :-
 save_formulas(Filename) :-
     (exists_file(Filename) -> (write("File exists"), fail) ; true),
     open(Filename, write, Output, [create([all])] ),
-    formulas(L),
+    formulas(L0),
+    share_variables(L0, L),
     write_canonical(Output, L), %% fast_write fails?
     writeln(Output, "."),
     close(Output).
+
+% share_variables(+Formulas0, -Formulas): Formulas is a copy without attributes, where the variables that
+% stand for the same Z3 constant are one variable. (Each add/1 records a copy of its formula, so the attribute is
+% all that such variables have in common, and it would not be saved.)
+share_variables(Formulas0, Formulas) :-
+    term_attvars(Formulas0, Vars0),
+    include([V]>>get_attr(V, z3, _), Vars0, Vars),
+    maplist([V, C]>>get_attr(V, z3, C), Vars, Constants),
+    copy_term_nat(Formulas0-Vars, Formulas-Copies),
+    pairs_keys_values(Pairs, Constants, Copies),
+    keysort(Pairs, Sorted),
+    group_pairs_by_key(Sorted, Groups),
+    maplist([_-[V|Vs]]>>maplist(=(V), Vs), Groups).
 
 %! add_formulas(+Filename)
 %  Reads formulas from the given filename, adds them to the current set.
@@ -670,6 +698,39 @@ test(explain_duplicates) :-
     add(x:int > 3),
     explain([x < 2, y:int > 1, x < 2], Core),
     assertion(Core == [x < 2]).
+
+% Sorts inside a formula were taken for symbols, and removing their declarations failed.
+test(sort_arguments) :-
+    reset,
+    assertion(implied(select(const_array(int, 0), 3) = 0)),
+    assertion(consistent(to_fp(rne, x:real, float32) = y)),
+    assertion(implied(fp_from_ieee_bv(int2bv(32, 0), float32) = fp_value(0.0, float32))),
+    declarations(Ds),
+    assertion(Ds == []).
+
+% A failed add/1 changes nothing, also if it raises an error while declaring the formula's symbols.
+test(add_error_changes_nothing) :-
+    reset,
+    catch(add(a:int = 1 and x = bvadd(y, z)), Error, true),
+    assertion(subsumes_term(error(instantiation_error, _), Error)),
+    decl(D),
+    assertion(D = {z3:[], pl:[]}),
+    add(a:real = 1.5).
+
+% Formulas that share a variable still do after they are saved and read back, and it is not taken for a
+% variable of the formulas added before.
+test(save_shared_variables, [setup(tmp_file_stream(text, File, S)), cleanup(delete_file(File))]) :-
+    close(S), delete_file(File),
+    reset,
+    add(X:int > 3),
+    add(X < p:int),
+    add(_:int < 0),
+    save_formulas(File),
+    reset,
+    add(_:int = 100),
+    add_formulas(File),
+    assertion(implied(p > 4)),
+    assertion(consistent(p = 5)).
 
 test(relax_duplicates) :-
     reset,

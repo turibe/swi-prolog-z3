@@ -4,7 +4,7 @@ Findings of a code review of `main` at commit `6b1f9ef` (2026-12-28). Line numbe
 review read the code without running it, so an open finding is **unconfirmed** unless it says otherwise:
 reproduce it before fixing it. When one is fixed, tick its box and say where.
 
-Fixed: 14 of 24. (Items 23 and 24 were found while fixing others.)
+Fixed: 17 of 24. (Items 23 and 24 were found while fixing others.)
 
 ## Crashes and hangs
 
@@ -77,8 +77,8 @@ Fixed: 14 of 24. (Items 23 and 24 were found while fixing others.)
   - Example: with `point(x:real, y:real)` declared, the model value of `p:point = point(1.0, 2.0)` is
     `point(1, 2)`, and `z3_push(q:point = point(1, 2), S)` gives `l_type_error`.
   - Fix: keep numerals' sorts inside compound values, or accept an integer literal where a real is expected.
-- [x] **13. Unifying with a variable that has only other attributes raises an error** (`z3.pl:284`). Fixed on
-  branch `small-fixes`.
+- [x] **13. Unifying with a variable that has only other attributes raises an error** (`z3.pl:284`). Fixed in
+  PR #76.
   - `attr_unify_hook/2` calls `add_z3_attribute/2`, which `z3.pl` does not import, and which would make a new
     name anyway.
   - Example: `dif(Y, 1), z3_push(X:int > 3), X = Y`.
@@ -91,34 +91,33 @@ Fixed: 14 of 24. (Items 23 and 24 were found while fixing others.)
     `z3_optimize([soft(isoneof(x:int, 1, 2))], M)`.
   - Fix: apply `z3_expand_term/2` and `remove_type_annotations/2` in `z3_eval_list/3`, and expand the
     objectives in `optimal_model/3`.
-- [x] **16. The sort names `integer` and `boolean` do not work** (`type_inference.pl:308`). Fixed on
-  branch `small-fixes`.
+- [x] **16. The sort names `integer` and `boolean` do not work** (`type_inference.pl:308`). Fixed in
+  PR #76.
   - The README lists them as aliases, but `z3_push(x:integer > 3, S)` gives `l_type_error`.
-- [x] **17. `z3_push_and_print/2` raises an assertion failure for ill-typed formulas** (`z3.pl:889`). Fixed on
-  branch `small-fixes`.
+- [x] **17. `z3_push_and_print/2` raises an assertion failure for ill-typed formulas** (`z3.pl:889`). Fixed in
+  PR #76.
   - It asserts that a second check gives the same status, which is not so after `l_type_error`, nor always
     when Z3 cannot decide.
   - Example: `z3_push_and_print(x:int = true, R)`.
 
 ## Stateful REPL
 
-- [ ] **18. `implied/1` and `consistent/1` fail for new formulas with sort arguments** (`z3_utils.pl:123`).
+- [x] **18. `implied/1` and `consistent/1` fail for new formulas with sort arguments** (`z3_utils.pl:123`). Fixed on
+  branch `repl-fixes`.
   - `ground_version/3` reports sorts such as `int` as symbols; they are never declared, so `undo_push/1` fails
     to remove them (`stateful_repl.pl:207`).
   - Example: after `reset`, `implied(select(const_array(int, 0), 3) = 0)`.
-  - Fix: skip the positions listed by `type_inference:parameters/2`, and make `remove_declarations/1` ignore
-    symbols that were never declared.
-- [x] **19. They also fail when bound variables are not in alphabetical order** (`z3_utils.pl:131`). Fixed on
-  branch `small-fixes`.
+- [x] **19. They also fail when bound variables are not in alphabetical order** (`z3_utils.pl:131`). Fixed in
+  PR #76.
   - `ground_version/3` passes an unsorted list to `ord_subtract/3`.
   - Example: `implied(forall([y:int, x:int], x + y = y + x))`.
-- [ ] **20. An `add/1` that raises an error can leave symbols declared** (`stateful_repl.pl:186`).
+- [x] **20. An `add/1` that raises an error can leave symbols declared** (`stateful_repl.pl:186`). Fixed on
+  branch `repl-fixes`.
   - Example: `add(a:int = 1 and x = bvadd(y, z))` raises an error, and `add(a:real = 1.5)` then fails.
-  - Fix: declare the symbols under the same cleanup as the push.
-- [ ] **21. Saving and reloading loses the link between formulas that share a variable** (`stateful_repl.pl:430`).
+- [x] **21. Saving and reloading loses the link between formulas that share a variable** (`stateful_repl.pl:430`). Fixed on
+  branch `repl-fixes`.
   - Example: `add(X:int > 3), add(X < p:int), save_formulas(File), reset, add_formulas(File)`: `implied(p > 4)`
     holds before, and not after.
-  - Fix: replace attributed variables by their Z3 constants before writing.
-- [x] **22. `explain/2` can return a core with duplicates** (`stateful_repl.pl:411`). Fixed on
-  branch `small-fixes`.
+- [x] **22. `explain/2` can return a core with duplicates** (`stateful_repl.pl:411`). Fixed in
+  PR #76.
   - Example: `add(x:int > 3), explain([x < 2, x < 2], Core)` gives both copies.
