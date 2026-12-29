@@ -1,7 +1,7 @@
 # Examples
 
 Worked examples of using Z3 from SWI-Prolog. Most of them are short questions with Z3's answers, one
-file per feature, using the high-level API in [`z3.pl`](../z3.pl).
+file per feature ([`access_policy.pl`](access_policy.pl) combines several), using the high-level API in [`z3.pl`](../z3.pl).
 
 ## Before you start
 
@@ -76,7 +76,7 @@ for e in strings:string_examples arrays:array_examples algebraic_numbers:algebra
          uninterpreted_functions:uninterpreted_function_examples explanations:explanation_examples \
          timeouts:timeout_examples attributed_variables:attributed_variable_examples \
          datatypes:datatype_examples regular_expressions:regex_examples sudoku:sudoku_examples knights_knaves:knights_knaves \
-         bit_tricks:bit_tricks \
+         bit_tricks:bit_tricks access_policy:access_policy \
          einstein:einstein; do
   swipl -g "use_module(examples/${e%%:*}), run_tests(${e#*:})" -t halt
 done
@@ -103,6 +103,7 @@ done
 | [`sudoku.pl`](sudoku.pl) | Sudoku with an enumeration sort: the Wikipedia puzzle, "the world's hardest sudoku", checking that a solution is unique, counting solutions, which clues of an impossible puzzle conflict, a diagonal variant | `sudoku_examples` | 4.5 s |
 | [`knights_knaves.pl`](knights_knaves.pl) | Smullyan's knights and knaves, in propositional logic: who is which, puzzles with no answer or with no solution, which statements conflict, the question to ask a guard at a fork | `knights_knaves` | 0.3 s |
 | [`bit_tricks.pl`](bit_tricks.pl) | Bit vectors: proving tricks for every 32-bit value (powers of two, the lowest set bit, XOR swap, branch-free abs, overflow-free average, parallel bit count), the overflowing binary-search midpoint, finding the multiplier that divides by 3 | `bit_tricks` | 1.5 s |
+| [`access_policy.pl`](access_policy.pl) | Several features together, to check an access policy with rules about people, paths and network addresses: a leak and the request that gets through, proving the fix, whether a change only takes permissions away, useless rules, who can do what, why a request is refused and what would change that. Uses datatypes, enumerations, regular expressions, bit vectors, explanations, labeling, optimization and SMT-LIB2 | `access_policy` | 0.4 s |
 | [`einstein.pl`](einstein.pl) | The Einstein (zebra) puzzle, with enumeration sorts and uninterpreted functions, formulated twice: with functions from each thing to its owner, where most clues are one equation, and from each person to their things. Also `make einstein` | `einstein` | 0.2 s |
 | [`pigeonhole.pl`](pigeonhole.pl) | The pigeonhole problem with the low-level `z3_swi_foreign` API, timed for increasing sizes | — | 1.5 s |
 
