@@ -22,8 +22,8 @@ Fixed: 24 of 24. (Items 23 and 24 were found while fixing others.)
   - 1/3 is returned as the term `1/3`, which means `1 div 3`, that is 0, when given back to Z3. `z3_label/1`
     can then loop forever.
   - Example: `z3_push(3 * X:real = 1), z3_label([X])`.
-- [x] **4. A time limit or Ctrl-C can be lost** (`z3_swi_foreign.c:682`). Fixed on
-  branch `last-findings`.
+- [x] **4. A time limit or Ctrl-C can be lost** (`z3_swi_foreign.c:682`). Fixed in
+  PR #80.
   - `interruptible_run` calls `Z3_interrupt` once. Z3 clears its cancel flag when a check starts, so an
     interrupt sent before the helper thread has entered the check has no effect.
   - Confirmed with a 0.3 s delay added before the check: a time limit of 0.1 s took effect only when the check
@@ -56,14 +56,14 @@ Fixed: 24 of 24. (Items 23 and 24 were found while fixing others.)
 - [x] **10. An unbound value in a floating-point constant is taken as NaN** (`type_inference.pl:315`). Fixed in
   PR #69.
 
-- [x] **23. Function names with a null character are cut short** (`atom_utf8` in `z3_swi_foreign.c`). Fixed on
-  branch `last-findings`.
+- [x] **23. Function names with a null character are cut short** (`atom_utf8` in `z3_swi_foreign.c`). Fixed in
+  PR #80.
   - Confirmed: `z3_push('f\0\b'(1) = 1 and 'f\0\c'(1) = 2)` is inconsistent, since both functions become `f`.
     Unlikely in practice. Constants with such names are rejected.
 
 - [x] **24. SMT-LIB2 sorts with built-in names get the built-in meaning** (`prolog_sort_term` in
-  `z3_swi_foreign.c`). Fixed on
-  branch `last-findings`.
+  `z3_swi_foreign.c`). Fixed in
+  PR #80.
   - Confirmed: `(declare-sort regex 0)` makes its constants regular expressions, as `regex` is a built-in sort
     here but not in SMT-LIB2.
 
@@ -79,7 +79,7 @@ Fixed: 24 of 24. (Items 23 and 24 were found while fixing others.)
   - Example: with `point(x:real, y:real)` declared, the model value of `p:point = point(1.0, 2.0)` is
     `point(1, 2)`, and `z3_push(q:point = point(1, 2), S)` gives `l_type_error`.
 - [x] **13. Unifying with a variable that has only other attributes raises an error** (`z3.pl:284`). Fixed in
-  PR #76.
+  PR #81.
   - `attr_unify_hook/2` calls `add_z3_attribute/2`, which `z3.pl` does not import, and which would make a new
     name anyway.
   - Example: `dif(Y, 1), z3_push(X:int > 3), X = Y`.
@@ -92,10 +92,10 @@ Fixed: 24 of 24. (Items 23 and 24 were found while fixing others.)
   - Examples: after `z3_push(f(a:int):int = 5)`, `z3_eval(f(a:int):int, V)`; `z3_eval(alldifferent(a, b), V)`;
     `z3_optimize([soft(isoneof(x:int, 1, 2))], M)`.
 - [x] **16. The sort names `integer` and `boolean` do not work** (`type_inference.pl:308`). Fixed in
-  PR #76.
+  PR #81.
   - The README lists them as aliases, but `z3_push(x:integer > 3, S)` gives `l_type_error`.
 - [x] **17. `z3_push_and_print/2` raises an assertion failure for ill-typed formulas** (`z3.pl:889`). Fixed in
-  PR #76.
+  PR #81.
   - It asserts that a second check gives the same status, which is not so after `l_type_error`, nor always
     when Z3 cannot decide.
   - Example: `z3_push_and_print(x:int = true, R)`.
@@ -108,7 +108,7 @@ Fixed: 24 of 24. (Items 23 and 24 were found while fixing others.)
     to remove them (`stateful_repl.pl:207`).
   - Example: after `reset`, `implied(select(const_array(int, 0), 3) = 0)`.
 - [x] **19. They also fail when bound variables are not in alphabetical order** (`z3_utils.pl:131`). Fixed in
-  PR #76.
+  PR #81.
   - `ground_version/3` passes an unsorted list to `ord_subtract/3`.
   - Example: `implied(forall([y:int, x:int], x + y = y + x))`.
 - [x] **20. An `add/1` that raises an error can leave symbols declared** (`stateful_repl.pl:186`). Fixed in
@@ -119,5 +119,5 @@ Fixed: 24 of 24. (Items 23 and 24 were found while fixing others.)
   - Example: `add(X:int > 3), add(X < p:int), save_formulas(File), reset, add_formulas(File)`: `implied(p > 4)`
     holds before, and not after.
 - [x] **22. `explain/2` can return a core with duplicates** (`stateful_repl.pl:411`). Fixed in
-  PR #76.
+  PR #81.
   - Example: `add(x:int > 3), explain([x < 2, x < 2], Core)` gives both copies.
