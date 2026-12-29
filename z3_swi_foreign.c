@@ -2695,6 +2695,19 @@ static foreign_t variable_to_term(const Z3_context ctx, Z3_ast ast, term_t term,
   return FALSE;
 }
 
+/*
+  An argument of a datatype term, an array or a declared function, where type inference needs exactly the
+  argument's sort: a real is written as one (2.0, not 2), since an integer would be rejected there. (Elsewhere,
+  as in x = 2, an integer is taken for a real.)
+*/
+static foreign_t fixed_sort_argument_to_term(const Z3_context ctx, Z3_ast ast, term_t term, const struct scope *scope) {
+  if (Z3_is_numeral_ast(ctx, ast) && Z3_get_sort_kind(ctx, Z3_get_sort(ctx, ast)) == Z3_REAL_SORT) {
+    int typed = typed_numeral_to_term(ctx, ast, term);
+    if (typed != -1) return typed;                 // -1: an irrational number
+  }
+  return ast_to_term_scoped(ctx, ast, term, scope);
+}
+
 static foreign_t ast_to_term_scoped(const Z3_context ctx, Z3_ast ast, term_t term, const struct scope *scope) {
   if (Z3_get_ast_kind(ctx, ast) == Z3_QUANTIFIER_AST) {
     return quantifier_to_term(ctx, ast, term, scope);
@@ -2776,8 +2789,15 @@ static foreign_t ast_to_term_scoped(const Z3_context ctx, Z3_ast ast, term_t ter
     const unsigned arity = Z3_get_app_num_args(ctx, app);
     DEBUG("We have a Z3_app_ast of arity %d\n", arity);
     term_t subterms = PL_new_term_refs(arity);
+    Z3_decl_kind app_kind = Z3_get_decl_kind(ctx, Z3_get_app_decl(ctx, app));
+    bool fixed_sorts = app_kind == Z3_OP_DT_CONSTRUCTOR || app_kind == Z3_OP_STORE || app_kind == Z3_OP_CONST_ARRAY
+      || app_kind == Z3_OP_UNINTERPRETED;
     for (int i=0; i<arity; ++i) {
       Z3_ast subterm_ast = Z3_get_app_arg(ctx, app, i);
+      if (fixed_sorts) {
+        if (!fixed_sort_argument_to_term(ctx, subterm_ast, subterms+i, scope)) return FALSE;
+        continue;
+      }
       if (!ast_to_term_scoped(ctx, subterm_ast, subterms+i, scope)) {
         return FALSE;
       }
@@ -3659,7 +3679,7 @@ foreign_t model_functions(Z3_context ctx, Z3_model m, term_t list) {
       for (unsigned w = 0; w < args; w++) {
         DEBUG("getting subterm %u\n", w);
         Z3_ast keyw = Z3_func_entry_get_arg(ctx, point, w);
-        if (!z3_ast_to_term_internal(ctx, keyw, subterms+w)) {
+        if (!fixed_sort_argument_to_term(ctx, keyw, subterms+w, NULL)) {
           problem = true;
           break;
         }

@@ -2473,6 +2473,26 @@ test(fraction_in_datatype) :-
     findall(B, z3_label([B]), Bs),
     assertion(Bs == [box(1r3)]).
 
+% A whole-number real inside a value used to be given as an integer, which type inference rejects there.
+test(reals_in_values, [forall(member(Sort-Value, [point-point(1.0, 2.0),
+                                                  point-point(int2real(100000000000000000000), 1r3),
+                                                  array(int, real)-const_array(int, 2.0),
+                                                  array(real, int)-store(const_array(real, 1), 2.0, 7),
+                                                  array(int, point)-const_array(int, point(3.0, -4.0))]))]) :-
+    z3_reset,
+    z3_declare_datatype(point, [point(x:real, y:real)]),
+    z3_push(V:Sort = Value),
+    findall(V, z3_label([V]), Vs),
+    assertion(Vs == [Value]).
+
+test(real_function_arguments) :-
+    z3_reset,
+    z3_push(f(2.0:real):int = 3 and f(5.0) = 7),
+    z3_model(M),
+    forall(( member(F = V, M.functions), F = f(_) ),
+           assertion(z3_is_implied(F = V))),
+    assertion(( member(F1 = _, M.functions), F1 = f(A), float(A) )).
+
 % The value of a constant can be used in formulas again.
 test(fraction_from_model) :-
     z3_reset,

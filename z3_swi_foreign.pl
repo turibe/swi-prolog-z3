@@ -317,7 +317,8 @@ z3_model_assocs(H, Model) :-
 %  with the arguments named as Z3 prints them: `lambda(['x!0':int], 'x!0' + 1)`. Values are numbers,
 %  rationals such as `1r3` for fractions, `true` and `false`, strings, enumeration values, `algebraic(Approx, Root)`
 %  for irrational numbers, `fp_value(V, Sort)` for floating point, rounding modes such as `rne`,
-%  and `store(...)` over `const_array(IndexSort, V)` for arrays. These can be given to Z3 again, with
+%  and `store(...)` over `const_array(IndexSort, V)` for arrays. A real that is a whole number is an integer,
+%  but a float (or `int2real(N)`, if N is too large) inside a datatype term, an array or f(Args). These can be given to Z3 again, with
 %  the same meaning. Values of an uninterpreted sort are atoms such as `'foo!val!0'`, which name
 %  distinct elements but, given to Z3 again, are read as new constants. Fails if there is no model
 %  (no check yet, or status `l_false`).
