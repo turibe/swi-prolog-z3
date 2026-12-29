@@ -263,7 +263,9 @@ prolog:message(z3_message(F,L)) --> {swritef(S, F, L)}, [S].
 %  declared in Handle, so z3_assert/2 can assert the formulas; Declarations lists them, as `Name:Sort`
 %  and `Name(ArgSort, ...):Sort`. Numerals keep their sorts, as in z3_solver_assertions/2. Commands
 %  other than declarations and assertions, such as `check-sat`, are ignored. Fails, printing Z3's
-%  message, if String does not parse, or redeclares one of Handle's names with another sort.
+%  message, if String does not parse, or redeclares one of Handle's names with another sort. Raises
+%  `permission_error(declare, sort, Name)` if the formulas use a sort that String declares with the name
+%  of a built-in one here, such as `regex` or `real`.
 %  (Defined in `z3_swi_foreign.c`.)
 
 %! z3_eval_smtlib2(+Script, -Output) is semidet.
@@ -1095,6 +1097,15 @@ test(freed_in_other_thread, [setup(z3_new_handle(H)), throws(error(existence_err
 % pigeonhole(H, 9) is unsatisfiable and slow to prove (about 1.3 s on an M-series Mac),
 % so it keeps the handle busy for a while.
 :- use_module(examples/pigeonhole).
+
+% An interrupted check leaves nothing behind that stops the next operation.
+test(use_after_interrupts, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))]) :-
+    pigeonhole(H, 9),
+    forall(between(1, 5, I),
+           ( Limit is I * 0.01,
+             catch(call_with_time_limit(Limit, z3_check(H, _)), E, true),
+             assertion(E == time_limit_exceeded),
+             assertion(z3_simplify(H, 1 + 1, 2)) )).
 
 % A thread waiting for a busy handle used to ignore time limits and thread signals until the call
 % holding the handle returned. Requires the pigeonhole check to outlast the waits (about 0.3 s).

@@ -336,7 +336,7 @@ mappable_symbol(X) :- must_be(atom,X), \+ declared(X). %% note that declared app
 %! reserved_function(+Name) is semidet.
 %  True if a term with the functor Name, and arguments, has a built-in meaning in formulas, so that Name cannot
 %  be the name of a function. (Unlike the names in builtin_constant/1, it can still name a constant.)
-reserved_function(Name) :- \+ mappable_symbol(Name), !.
+reserved_function(Name) :- declared(Name), !.
 reserved_function(Name) :- memberchk(Name, [:, algebraic, bv_numeral, mk_numeral, mk_unsigned_int64]).
 
 check_length(all(_), _) :- !, true.

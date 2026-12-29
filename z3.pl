@@ -81,7 +81,6 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
                   algebraic_value/1,
                   mappable_symbol/1,
                   parameters/2,
-                  builtin_constant/1,
                   reserved_function/1,
                   quantifier/3,
                   typecheck_term/5
@@ -96,10 +95,11 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
                   valid_status_list/1,
                   z3_declare/3,            % +Handle, +Formula,+Type    Declares Formula to have Type.
                   z3_declare_types_for_symbols/3,
+                  has_type/2,
                   z3_enum_declarations_assoc/2,
                   z3_datatype_declarations_assoc/2,
                   add_datatype_declarations/3,
-                  check_enum_values/1,
+                  check_constant_names/1,
                   z3_expand_term/2
                   ]
              ).
@@ -208,9 +208,9 @@ reset_globals :-
 %  nothing, so code that declares its enums can run more than once; with other values, it raises a
 %  `permission_error`. So does a value that is a built-in constant such as `true`, a value of another
 %  enumeration, a constant in the formulas pushed so far, or given twice.
-z3_declare_enum(N,V) :- check_enum_values(V),
+z3_declare_enum(N,V) :- check_constant_names(V),
                         get_global_handle(H),
-                        drop_undone_declarations(H),
+                        clear_undone_declarations(H),
                         z3_declare_enum(H,N,V),
                         add_datatype_functions_to_type_map(H).
 
@@ -240,15 +240,17 @@ z3_declare_datatypes(Datatypes) :-
            ;   permission_error(declare, function, Name)
            )),
     (get_global_handle(H) -> true ; new_global_handle(H)),
-    drop_undone_declarations(H),
+    clear_undone_declarations(H),
     z3_declare_datatypes(H, Datatypes),
     add_datatype_functions_to_type_map(H).
 
-% With no formulas pushed, any constants and functions still declared are from formulas undone by backtracking,
-% which the next push would clear (see push_formula/3). Their names can be used for something else.
-drop_undone_declarations(H) :-
+% With no formulas pushed, any constants and functions still declared are from formulas undone by backtracking.
+% This clears them, and their types, so that their names can be used for something else.
+clear_undone_declarations(H) :-
     (   b_getval(solver_depth, 0)
-    ->  z3_reset_declarations(H)
+    ->  z3_reset_declarations(H),                     % does not clear datatypes
+        z3_datatype_declarations_assoc(H, Map),       % enumeration values and datatype functions
+        set_type_inference_map(Map)
     ;   true
     ).
 
@@ -703,11 +705,7 @@ z3_push(Foriginal, Status) :-
 push_formula(Foriginal, Mode, Status) :-
     (get_global_handle(H) -> true; new_global_handle(H)),
     z3_expand_term(Foriginal, F),
-    (b_getval(solver_depth, 0) ->
-         z3_reset_declarations(H), %% does not clear enums
-         z3_datatype_declarations_assoc(H, EnumMap), %% enumeration values and datatype functions
-         set_type_inference_map(EnumMap)
-    ; true),
+    clear_undone_declarations(H),
     get_type_inference_map(OldAssoc),
     %% report(status("asserting", F)),
     ground_version(F, FG, Symbols),
@@ -716,7 +714,7 @@ push_formula(Foriginal, Mode, Status) :-
     %% fails, the changes to the type map are undone.
     (   assert_type(FG, bool, FGtyped),
         %% Only need to declare new symbols:
-        exclude(>>({OldAssoc}/[X], get_assoc(X, OldAssoc, _Y)), Symbols, NewSymbols),
+        exclude(has_type(OldAssoc), Symbols, NewSymbols),
         declare_and_push(H, NewSymbols, FGtyped, Mode, S)
     ->  Status = S
     ;   Status = l_type_error,
@@ -843,7 +841,7 @@ z3_smtlib2(String) :-
 %  z3_declare_datatypes/1, this is not undone by backtracking. Fails, printing Z3's message, if
 %  String does not parse. Raises `domain_error(supported_smtlib2_operation, Name/Arity)` if String uses
 %  a Z3 operation that formulas do not have, such as `abs`, and a `permission_error` if String declares a
-%  function with a reserved name, such as `minus`, or a constant such as `rne`.
+%  function with a reserved name, such as `minus`, a constant such as `rne`, or a sort such as `regex`.
 z3_smtlib2_formulas(String, Formulas) :-
     setup_call_cleanup(z3_new_handle(H),
                        z3_parse_smtlib2(H, String, Formulas0, Declarations),
@@ -855,7 +853,7 @@ z3_smtlib2_formulas(String, Formulas) :-
     ensure_datatypes(Declarations).
 
 % Raises an error if a declaration of a script has a name that means something else in formulas.
-check_not_reserved(Name:_) :- atom(Name), !, check_constant_name(Name).
+check_not_reserved(Name:_) :- atom(Name), !, check_constant_names([Name]).
 check_not_reserved(Function:_) :- !,
     functor(Function, Name, _),
     (   reserved_function(Name)
@@ -863,12 +861,6 @@ check_not_reserved(Function:_) :- !,
     ;   true
     ).
 check_not_reserved(datatype(_, _)).      % z3_declare_datatypes/1 checks these
-
-check_constant_name(Name) :-
-    (   builtin_constant(Name)
-    ->  permission_error(declare, constant, Name)
-    ;   true
-    ).
 
 % Declares the datatypes in Declarations (datatype(Name, Constructors) terms, from z3_parse_smtlib2/4)
 % that are not declared yet, together, since they can refer to each other. One already declared must
@@ -914,7 +906,7 @@ annotate(X, _, X) :- \+ compound(X), !.
 annotate(Q, Ds, A) :-
     quantifier(Q, Vars, Body), !,
     findall(Name, (member(V, Vars), (V = Name:_ -> true ; V = Name)), Bound),
-    maplist(check_constant_name, Bound),
+    check_constant_names(Bound),
     exclude([N:_]>>memberchk(N, Bound), Ds, Inner),
     annotate(Body, [bound(Bound)|Inner], Body1),
     Q =.. [Quantifier, _, _],
@@ -1381,6 +1373,17 @@ test(optimize_macros) :-
     z3_optimize([soft(isoneof(x, 3, 4)), soft(alldifferent(x, 3), 2)], M),
     assertion(memberchk(x = 4, M.constants)),
     assertion(M.objectives = [soft(isoneof(x, 3, 4)) = _, soft(alldifferent(x, 3), 2) = _]).
+
+% Z3 would cut a name short at a null character, so that these two functions would be the same.
+test(null_character_in_function) :-
+    z3_reset,
+    z3_push('f\0\b'(1) = 1 and 'f\0\c'(1) = 2, Status),
+    assertion(Status == l_type_error).
+
+test(null_character_in_datatype, [forall(member(Name-Constructor, ['p\0\q'-c, p-'c\0\d'(x:int), p-c('x\0\d':int)])),
+                                  error(type_error(_, _))]) :-
+    z3_reset,
+    z3_declare_datatype(Name, [Constructor]).
 
 :- end_tests(attribute).
 
@@ -1984,8 +1987,6 @@ test(random_relax_maximal, [setup(set_random(seed(4)))]) :-
 
 :- end_tests(z3pl_cores).
 
-% z3_optimize/2.
-
 % A sort annotation in a formula outside the core gives the core's symbols their sorts.
 :- begin_tests(z3pl_minimal_core_types, [setup(reset_globals), cleanup(free_globals)]).
 
@@ -1995,6 +1996,8 @@ test(annotation_outside_core) :-
     assertion(Core == [bvugt(x, 5), bvult(x, 3)]).
 
 :- end_tests(z3pl_minimal_core_types).
+
+% z3_optimize/2.
 
 :- begin_tests(z3pl_optimize, [setup(reset_globals), cleanup(free_globals)]).
 
@@ -2252,6 +2255,25 @@ test(reserved_constant, [forall(member(F, ["(= rne 7)", "(forall ((rne Int)) (= 
                          error(permission_error(declare, constant, rne))]) :-
     format(string(S), "(declare-const rne Int) (declare-fun f (Int) Int) (assert ~s)", [F]),
     z3_push_smtlib2(S).
+
+% A sort that a script declares under a built-in sort's name used to become the built-in sort.
+test(reserved_sort, [forall(member(Name-S, [
+          regex-"(declare-sort regex 0) (declare-const a regex) (assert (= a a))",
+          real-"(declare-sort real 0) (declare-const a (Array Int real)) (assert (= a a))",
+          float32-"(declare-sort float32 0) (assert (forall ((x float32) (y float32)) (= x y)))",
+          string-"(declare-datatypes ((string 0)) (((k1) (k2)))) (declare-const a string) (assert (= a k1))",
+          integer-"(declare-sort integer 0) (declare-datatypes ((w 0)) (((k (fld integer))))) (declare-const a w) (assert (= a a))"])),
+                     error(permission_error(declare, sort, Name))]) :-
+    z3_push_smtlib2(S).
+
+% Names that only make sorts with arguments, as in array(int, real), can be sorts of their own.
+test(sort_round_trip, [forall(member(Sort, [mine, fp, array]))]) :-
+    z3_reset,
+    z3_push(not(a:Sort = b)),
+    z3_smtlib2(S),
+    z3_reset,
+    z3_push_smtlib2(S),
+    assertion(\+ z3_push(a = b)).
 
 % The names of built-in functions can still be constants.
 test(constant_named_as_function) :-

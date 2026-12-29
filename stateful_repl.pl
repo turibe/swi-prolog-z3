@@ -80,11 +80,12 @@ only if it is consistent with the formulas added before; otherwise it fails and 
 
 :- use_module(z3_utils, [
                   z3_declare_types_for_symbols/3,
+                  has_type/2,
                   ground_version/3,
                   remove_type_annotations/2,
                   z3_expand_term/2,
                   add_datatype_declarations/3,
-                  check_enum_values/1
+                  check_constant_names/1
               ]).
 
 :- use_module(type_inference, [
@@ -181,8 +182,8 @@ push_formula(Formula, NewMap, NewSymbols, Status) :-
      fail
      ),
     !, %% commit to first solution
-    exclude(>>({OldAssoc}/[X], get_assoc(X, OldAssoc, _)), Symbols, NewSymbols0),
-    include(>>({NewMap}/[X], get_assoc(X, NewMap, _)), NewSymbols0, NewSymbols),   % only these are declared
+    exclude(has_type(OldAssoc), Symbols, NewSymbols0),
+    include(has_type(NewMap), NewSymbols0, NewSymbols),   % only these are declared
     get_repl_handle(Handle),
     declare_symbols(NewSymbols, Handle, NewMap),
     z3_solver_push(Handle, _),
@@ -268,7 +269,7 @@ declare_enum(Name, Values) :-
     (   memberchk(datatype(Name, _), Datatypes)
     ->  true                                        % z3_declare_enum/3 checks that the values are the same
     ;   must_be(list(atom), Values),
-        check_enum_values(Values),
+        check_constant_names(Values),
         (   member(V, Values), get_assoc(V/0, Map0, _)
         ->  permission_error(declare, constant, V)
         ;   sort_in_use(Name)
@@ -421,14 +422,17 @@ via_z3pl_goal(Goal, Template, Result) :-
     Found = [Result].
 
 % The positions in Formulas of the elements of Subset, a sublist of Formulas.
-positions(Subset, Formulas, Positions) :-
-    findall(I-F, nth1(I, Formulas, F), Numbered),
-    foldl(take_position, Subset, Positions0, Numbered, _),
-    sort(Positions0, Positions).
+% Each takes one position only, as Formulas can have the same formula twice.
+positions(Subset, Formulas, Positions) :- positions(Formulas, 1, Subset, Positions).
 
-% Each formula of the subset takes one position only, as Formulas can have the same formula twice.
-take_position(S, I, Numbered0, Numbered) :-
-    select(I-F, Numbered0, Numbered), S == F, !.
+positions([], _, _, []).
+positions([F|Fs], I, Subset, Positions) :-
+    I1 is I + 1,
+    (   Subset = [S|Rest], S == F
+    ->  Positions = [I|Is],
+        positions(Fs, I1, Rest, Is)
+    ;   positions(Fs, I1, Subset, Positions)
+    ).
 
 include_positions([], _, _, []).
 include_positions([F|Fs], I, Positions, Subset) :-
@@ -455,11 +459,9 @@ save_formulas(Filename) :-
 % stand for the same Z3 constant are one variable. (Each add/1 records a copy of its formula, so the attribute is
 % all that such variables have in common, and it would not be saved.)
 share_variables(Formulas0, Formulas) :-
-    term_attvars(Formulas0, Vars0),
-    include([V]>>get_attr(V, z3, _), Vars0, Vars),
-    maplist([V, C]>>get_attr(V, z3, C), Vars, Constants),
-    copy_term_nat(Formulas0-Vars, Formulas-Copies),
-    pairs_keys_values(Pairs, Constants, Copies),
+    term_attvars(Formulas0, Vars),
+    convlist([V, C-V]>>get_attr(V, z3, C), Vars, Pairs0),
+    copy_term_nat(Formulas0-Pairs0, Formulas-Pairs),
     keysort(Pairs, Sorted),
     group_pairs_by_key(Sorted, Groups),
     maplist([_-[V|Vs]]>>maplist(=(V), Vs), Groups).
@@ -719,6 +721,15 @@ test(add_error_changes_nothing) :-
 
 % Formulas that share a variable still do after they are saved and read back, and it is not taken for a
 % variable of the formulas added before.
+test(cores_with_variables) :-
+    reset,
+    add(x:int > 3),
+    Fs = [Y:int > 1, z:int > 2, Y < 0],
+    explain(Fs, Core),
+    assertion(Core == [Y:int > 1, Y < 0]),
+    relax(Fs, Kept),
+    assertion(Kept == [Y:int > 1, z:int > 2]).
+
 test(save_shared_variables, [setup(tmp_file_stream(text, File, S)), cleanup(delete_file(File))]) :-
     close(S), delete_file(File),
     reset,
