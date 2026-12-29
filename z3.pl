@@ -2266,6 +2266,13 @@ test(reserved_sort, [forall(member(Name-S, [
                      error(permission_error(declare, sort, Name))]) :-
     z3_push_smtlib2(S).
 
+% (Z3's parser refuses bool itself.)
+test(reserved_sort_names, [forall(member(Name, [boolean, int, integer, real, string, regex, float16, float32,
+                                                 float64, float128, roundingmode, float, double])),
+                           error(permission_error(declare, sort, Name))]) :-
+    format(string(S), "(declare-sort ~w 0) (declare-const a ~w) (assert (= a a))", [Name, Name]),
+    z3_push_smtlib2(S).
+
 % Names that only make sorts with arguments, as in array(int, real), can be sorts of their own.
 test(sort_round_trip, [forall(member(Sort, [mine, fp, array]))]) :-
     z3_reset,
