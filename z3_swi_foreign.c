@@ -1606,17 +1606,43 @@ static int datatype_term(Z3_context ctx, Z3_sort s, term_t term) {
     && PL_cons_functor(term, PL_new_functor(PL_new_atom("datatype"), 2), args, args + 1);
 }
 
-// True if name, as a sort in a formula, is a built-in sort, or an error: see mk_sort.
-static bool predefined_sort_name(const char *name) {
-  static const char *names[] = {"bool", "boolean", "int", "integer", "real", "string", "float", "double",
-                                "float16", "float32", "float64", "float128", "roundingmode", "regex", NULL};
-  for (int i = 0; names[i] != NULL; i++) if (strcmp(names[i], name) == 0) return true;
-  return false;
+static Z3_sort mk_regex_sort(Z3_context ctx) { // regular expressions over strings
+  return Z3_mk_re_sort(ctx, Z3_mk_string_sort(ctx));
+}
+
+// The atoms that name a built-in sort in formulas, with the function that makes each. float and double once
+// meant real, which is not IEEE floating point; they are now errors, so that neither meaning is assumed.
+static const struct predefined_sort {
+  const char *name;
+  Z3_sort (*make)(Z3_context ctx); // NULL if the name is an error; the result needs a KEEP
+} predefined_sorts[] = {
+  { "bool", Z3_mk_bool_sort },
+  { "boolean", Z3_mk_bool_sort },
+  { "int", Z3_mk_int_sort },
+  { "integer", Z3_mk_int_sort },
+  { "real", Z3_mk_real_sort },
+  { "string", Z3_mk_string_sort },
+  { "regex", mk_regex_sort },
+  { "float16", Z3_mk_fpa_sort_16 }, // IEEE floating point; mk_sort has fp(Ebits, Sbits)
+  { "float32", Z3_mk_fpa_sort_32 },
+  { "float64", Z3_mk_fpa_sort_64 },
+  { "float128", Z3_mk_fpa_sort_128 },
+  { "roundingmode", Z3_mk_fpa_rounding_mode_sort },
+  { "float", NULL },
+  { "double", NULL },
+};
+
+// The entry for name in predefined_sorts, or NULL.
+static const struct predefined_sort *find_predefined_sort(const char *name) {
+  for (size_t i = 0; i < sizeof(predefined_sorts) / sizeof(predefined_sorts[0]); i++) {
+    if (strcmp(predefined_sorts[i].name, name) == 0) return &predefined_sorts[i];
+  }
+  return NULL;
 }
 
 // True if name cannot be a datatype: a predefined sort, or a name used to make sorts, such as bv in bv(8).
 static bool builtin_sort_name(const char *name) {
-  return predefined_sort_name(name) || strcmp(name, "array") == 0 || strcmp(name, "bv") == 0
+  return find_predefined_sort(name) != NULL || strcmp(name, "array") == 0 || strcmp(name, "bv") == 0
     || strcmp(name, "fp") == 0 || strcmp(name, "uninterpreted") == 0;
 }
 
@@ -2093,7 +2119,7 @@ static void check_sort_name(Z3_context ctx, struct collected *c, Z3_sort s) {
     check_sort_name(ctx, c, Z3_get_array_sort_range(ctx, s));
     break;
   case Z3_UNINTERPRETED_SORT:
-    if (predefined_sort_name(Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, s)))) c->clash = s;
+    if (find_predefined_sort(Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, s))) != NULL) c->clash = s;
     break;
   case Z3_DATATYPE_SORT:
     if (builtin_sort_name(Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, s)))) c->clash = s;
@@ -3958,35 +3984,12 @@ Z3_sort mk_sort(handle h, term_t expression) {
       return NULL;
     }
     DEBUG("making sort for atom %s\n", name_string);
-    if (strcmp(name_string, "bool") == 0 || strcmp(name_string, "boolean") == 0) {
-      DEBUG("returning bool sort\n");
-      return h->bool_sort;
-    }
-    if (strcmp(name_string, "int") == 0 || strcmp(name_string, "integer") == 0) {
-      DEBUG("returning int sort\n");
-      return h->int_sort;
-    }
-    if (strcmp(name_string, "real") == 0) {
-      return h->real_sort;
-    }
-    // float and double once meant real, which is not IEEE floating point; they are now errors, so that
-    // neither meaning is assumed.
-    if (strcmp(name_string, "float") == 0 || strcmp(name_string, "double") == 0) {
+    const struct predefined_sort *predefined = find_predefined_sort(name_string);
+    if (predefined != NULL) {
+      if (predefined->make != NULL) return KEEP(Z3_sort, predefined->make(ctx));
       ERROR("%s is not a sort: use real, or IEEE floating point float16, float32, float64, float128 or fp(Ebits, Sbits)\n", name_string);
       return NULL;
     }
-    if (strcmp(name_string, "string") == 0) {
-      return h->string_sort;
-    }
-    if (strcmp(name_string, "regex") == 0) { // regular expressions over strings
-      return Z3_mk_re_sort(ctx, h->string_sort);
-    }
-    // IEEE floating point (see also fp(Ebits, Sbits) below), and the sort of rounding modes:
-    if (strcmp(name_string, "float16") == 0)  return Z3_mk_fpa_sort_16(ctx);
-    if (strcmp(name_string, "float32") == 0)  return Z3_mk_fpa_sort_32(ctx);
-    if (strcmp(name_string, "float64") == 0)  return Z3_mk_fpa_sort_64(ctx);
-    if (strcmp(name_string, "float128") == 0) return Z3_mk_fpa_sort_128(ctx);
-    if (strcmp(name_string, "roundingmode") == 0) return Z3_mk_fpa_rounding_mode_sort(ctx);
     // Check if there's an enumeration sort for it:
     Z3_ast key = mk_ast_key(ctx, name_string, 0);
     DEBUG("Looking for enum sort declaration for %s, key %s\n", name_string, Z3_ast_to_string(ctx, key));

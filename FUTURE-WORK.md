@@ -8,7 +8,7 @@ functions, bit vectors, arithmetic (nonlinear too, with exact irrational values 
 logic and equality, pseudo-Boolean `atleast`/`atmost`, strings and regular expressions, arrays, quantifiers and IEEE floating
 point; unsat cores, explanations and relaxations, optimization, timeouts and interrupts; SMT-LIB2 import
 and export; algebraic datatypes; and Prolog variables in formulas, with `z3_label/1`. Still open:
-items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24, 28, 31 and 32.
+items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24, 28 and 31.
 
 ## Gaps in what is already there
 
@@ -307,12 +307,11 @@ The lower-level `z3_parse_smtlib2/4` does not make this check.
 
 ## Found while fixing the code review's findings
 
-### 32. One table of built-in sort names in the C code (small)
+### 32. One table of built-in sort names in the C code (done)
 
-`mk_sort` in `z3_swi_foreign.c` compares a sort's name with each built-in one, and `predefined_sort_name` lists the
-same names again, to reject a sort that an SMT-LIB2 script declares under one of them. A sort added only to
-`mk_sort` would let such a script's sort become the built-in one again (finding 24 of
-[REVIEW-FINDINGS.md](REVIEW-FINDINGS.md)). One table, from names to sorts, could serve both.
+`mk_sort` in `z3_swi_foreign.c` compared a sort's name with each built-in one, and another function listed the
+same names again, to reject a sort that an SMT-LIB2 script declares under one of them (finding 24 of
+[REVIEW-FINDINGS.md](REVIEW-FINDINGS.md)). Both now use one table, `predefined_sorts`.
 
 ### 33. Reserved names for constructors and fields (done)
 
