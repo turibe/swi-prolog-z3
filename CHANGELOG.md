@@ -28,6 +28,11 @@
 - **Fixed**: names of constants, functions, sorts, constructors and fields can have any characters but the null
   character, as in `'λx':int`. Those outside Latin-1 could crash, or be taken for one another. The C code has
   changed: run `make`.
+- **Names that clash are errors.** An SMT-LIB2 script that declares a function with a reserved name, such as
+  `minus`, or a constant such as `rne`, raises a `permission_error`; it used to get the built-in meaning. So does
+  declaring a datatype whose constructors share a field name, or an enumeration with a value that is already the
+  name of a constant or of another enumeration's value: the last one declared used to replace the others.
+- **Fixed**: `z3_declare_datatype/2` could refuse a name that only formulas undone by backtracking had used.
 - **Fixed**: `z3_declare_enum/2` could crash if a datatype of the same name had been rejected. It now raises a
   `permission_error`. The C code has changed: run `make`.
 

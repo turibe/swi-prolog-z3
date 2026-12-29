@@ -1367,6 +1367,17 @@ foreign_t z3_declare_enum_foreign(term_t handle_term, term_t sort_name_term, ter
 
 static bool builtin_sort_name(const char *name);
 
+// True if neither h nor new_names, a map used as a set of mk_ast_key keys, has name/arity; it is then added
+// to new_names.
+static bool name_is_unused(handle h, Z3_ast_map new_names, const char *name, size_t arity) {
+  Z3_ast key = mk_ast_key(h->ctx, name, (int64_t) arity);
+  if (Z3_ast_map_contains(h->ctx, h->declarations, key)
+      || Z3_ast_map_contains(h->ctx, h->enum_declarations, key)
+      || Z3_ast_map_contains(h->ctx, new_names, key)) return false;
+  Z3_ast_map_insert(h->ctx, new_names, key, key);
+  return true;
+}
+
 static foreign_t z3_declare_enum_foreign_locked(handle h, term_t handle_term, term_t sort_name_term, term_t enum_names_list) {
   int rval = TRUE;
   (void) rval; (void) handle_term;
@@ -1425,6 +1436,27 @@ static foreign_t z3_declare_enum_foreign_locked(handle h, term_t handle_term, te
     bool same = same_enum_values(ctx, (Z3_sort) Z3_ast_map_find(ctx, h->enum_sorts, key), n, enum_names);
     free(enum_names);
     return same ? TRUE : PL_permission_error("declare", "datatype", sort_name_term);
+  }
+
+  // A value must not be the name of anything else, another value included: its declaration would be replaced.
+  Z3_ast_map new_names = Z3_mk_ast_map(ctx);
+  Z3_ast_map_inc_ref(ctx, new_names);
+  int ok = TRUE;
+  for (i = 0; ok && i < n; i++) {
+    char *name = strdup(Z3_get_symbol_string(ctx, enum_names[i]));
+    if (name == NULL) {
+      ok = PL_resource_error("memory");
+    }
+    else if (!name_is_unused(h, new_names, name, 0)) {
+      term_t culprit = PL_new_term_ref();
+      ok = put_atom_utf8(culprit, name) && PL_permission_error("declare", "constant", culprit);
+    }
+    free(name);
+  }
+  Z3_ast_map_dec_ref(ctx, new_names);
+  if (!ok) {
+    free(enum_names);
+    return FALSE;
   }
 
   Z3_func_decl *enum_consts  = malloc(sizeof(Z3_func_decl) * n);
@@ -1588,10 +1620,10 @@ static bool mentions(term_t term, atom_t *names, size_t n) {
   return false;
 }
 
-// Raises permission_error(declare, function, Name/Arity) if h already has a function Name/Arity.
-static int check_unused(handle h, const char *name, size_t arity) {
-  if (get_function_declaration(h->ctx, h->declarations, name, arity) == NULL
-      && get_function_declaration(h->ctx, h->enum_declarations, name, arity) == NULL) return TRUE;
+// Raises permission_error(declare, function, Name/Arity) if h already has a function Name/Arity, or if
+// new_names has it: the names that the current call will declare, to which this adds Name/Arity.
+static int check_unused(handle h, Z3_ast_map new_names, const char *name, size_t arity) {
+  if (name_is_unused(h, new_names, name, arity)) return TRUE;
   term_t culprit = PL_new_term_ref(), args = PL_new_term_refs(2);
   return put_atom_utf8(args, name) && PL_put_int64(args + 1, (int64_t) arity)
     && PL_cons_functor(culprit, PL_new_functor(PL_new_atom("/"), 2), args, args + 1)
@@ -1638,6 +1670,8 @@ static foreign_t z3_declare_datatypes_foreign_locked(handle h, term_t specs) {
   Z3_constructor_list lists[MAX_DATATYPES];
   size_t nlists = 0, total = 0;
   Z3_constructor *all = NULL;           // every constructor made, to delete at the end
+  Z3_ast_map new_names = Z3_mk_ast_map(ctx);   // see check_unused
+  Z3_ast_map_inc_ref(ctx, new_names);
   int ok = TRUE;
 
   for (size_t d = 0; ok && d < nd; d++) {
@@ -1658,7 +1692,7 @@ static foreign_t z3_declare_datatypes_foreign_locked(handle h, term_t specs) {
       const char *cname_s = atom_utf8(cname);
       char *is_name = recognizer_name(cname_s);
       if (is_name == NULL) { ok = PL_resource_error("memory"); break; }
-      ok = check_unused(h, cname_s, arity) && check_unused(h, is_name, 1);
+      ok = check_unused(h, new_names, cname_s, arity) && check_unused(h, new_names, is_name, 1);
       Z3_symbol *field_names = malloc((arity ? arity : 1) * sizeof(Z3_symbol));
       Z3_sort *field_sorts = malloc((arity ? arity : 1) * sizeof(Z3_sort));
       unsigned *refs = malloc((arity ? arity : 1) * sizeof(unsigned));
@@ -1671,7 +1705,7 @@ static foreign_t z3_declare_datatypes_foreign_locked(handle h, term_t specs) {
           ok = PL_type_error("datatype_field", field);
           break;
         }
-        ok = check_unused(h, atom_utf8(fa), 1);
+        ok = check_unused(h, new_names, atom_utf8(fa), 1);
         field_names[j - 1] = Z3_mk_string_symbol(ctx, atom_utf8(fa));
         size_t ref = nd;
         if (ok && PL_get_atom(fsort, &sa)) {
@@ -1714,6 +1748,7 @@ static foreign_t z3_declare_datatypes_foreign_locked(handle h, term_t specs) {
   for (size_t i = 0; i < nlists; i++) Z3_del_constructor_list(ctx, lists[i]);
   for (size_t i = 0; i < total; i++) Z3_del_constructor(ctx, all[i]);
   free(all);
+  Z3_ast_map_dec_ref(ctx, new_names);
   for (size_t d = 0; ok && d < nd; d++) ok = register_datatype(h, sorts[d]);
   return ok;
 }

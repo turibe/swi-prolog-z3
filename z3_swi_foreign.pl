@@ -115,7 +115,8 @@ prolog:message(z3_message(F,L)) --> {swritef(S, F, L)}, [S].
 %  Declares an enumeration type EnumName with values in ValueList.
 %  Example: `z3_declare_enum(H, color, [black, white, red])`.
 %  If EnumName is already declared, succeeds if it has the same values, in any order, and raises
-%  `permission_error(declare, datatype, EnumName)` if not.
+%  `permission_error(declare, datatype, EnumName)` if not. Raises `permission_error(declare, constant, V)`
+%  if a value V is given twice, or is already a constant or a value of another enumeration.
 %  (Defined in `z3_swi_foreign.c`.)
 
 %! z3_declare_datatypes(+Handle, +Datatypes) is det.

@@ -4,7 +4,7 @@ Findings of a code review of `main` at commit `6b1f9ef` (2026-12-28). Line numbe
 review read the code without running it, so an open finding is **unconfirmed** unless it says otherwise:
 reproduce it before fixing it. When one is fixed, tick its box and say where.
 
-Fixed: 7 of 23. (Item 23 was found while fixing item 2.)
+Fixed: 9 of 24. (Items 23 and 24 were found while fixing others.)
 
 ## Crashes and hangs
 
@@ -12,8 +12,8 @@ Fixed: 7 of 23. (Item 23 was found while fixing item 2.)
   - Z3 keeps the name of a rejected datatype, and `Z3_mk_enumeration_sort` then returns NULL; the code went on
     with uninitialized pointers.
   - Example: `z3_declare_datatype(stream, [scons(sh:int, st:stream)])`, then `z3_declare_enum(stream, [a, b])`.
-- [x] **2. Names outside Latin-1 crash, or are confused with each other** (`z3_swi_foreign.c:4949`). Fixed on
-  branch `unicode-names`: names are UTF-8 in both directions.
+- [x] **2. Names outside Latin-1 crash, or are confused with each other** (`z3_swi_foreign.c:4949`). Fixed in
+  PR #74: names are UTF-8 in both directions.
   - `PL_atom_nchars` returns NULL for them, which reaches `strcmp`; `PL_get_atom_chars` gives raw wide
     characters, cut short when read as a C string.
   - Examples: `z3_push('λ'(a:int) = 1)` crashes; `z3_push('λx':int = 1 and 'λy':int = 2)` is inconsistent.
@@ -32,10 +32,10 @@ Fixed: 7 of 23. (Item 23 was found while fixing item 2.)
 - [x] **5. `=>` in SMT-LIB2 scripts becomes an uninterpreted function** (`z3_swi_foreign.c:2283`). Fixed in PR #70.
   - So did other operations that formulas do not have, such as `abs`; importing them is now an error. Item 31
     of [FUTURE-WORK.md](FUTURE-WORK.md) lists what is left.
-- [ ] **6. SMT-LIB2 functions with reserved names get the built-in meaning** (`z3_swi_foreign.c:2113`).
+- [x] **6. SMT-LIB2 functions with reserved names get the built-in meaning** (`z3_swi_foreign.c:2113`). Fixed on
+  branch `name-clashes`: `z3_smtlib2_formulas/2` raises an error. The lower-level `z3_parse_smtlib2/4` does not.
   - Example: `z3_push_smtlib2("(declare-fun minus (Int Int) Int) (assert (= (minus 5 3) 7))")` fails, though
     the script is satisfiable.
-  - Fix: reject reserved names during import, as `z3_declare_datatypes/1` does, or rename them consistently.
 - [x] **7. Constants made for variables clash with the user's** (`z3_utils.pl:65`). Fixed in PR #70.
   - Example: `z3_push(v_0:int = 1 and X:int = 2)` failed in a new session.
 - [x] **8. A variable can be bound to a value of the wrong sort** (`z3.pl:287`, and `z3.pl:279` for two
@@ -43,15 +43,14 @@ Fixed: 7 of 23. (Item 23 was found while fixing item 2.)
   - `attr_unify_hook/2` only rejected `l_false`, so after `l_type_error`, where nothing is pushed, the
     unification succeeded and the constraints were lost.
   - Example: `z3_push(X:int > 3), X = "abc"` succeeded.
-- [ ] **9. Datatype and enum names can overwrite each other** (`z3_swi_foreign.c:1601`).
+- [x] **9. Datatype and enum names can overwrite each other** (`z3_swi_foreign.c:1601`). Fixed on branch
+  `name-clashes`. (Not checked for a script's datatypes in the lower-level `z3_parse_smtlib2/4`.)
   - `check_unused` only sees names registered before the call, so two constructors declared together can share
     a field name, and the accessor works for the last one only. `z3_declare_enum/3` does not check its values
-    at all. (Confirmed in part: `z3_declare_enum(dup, [a, a])` succeeds.)
+    at all.
   - Examples: `z3_declare_datatype(shape, [circle(size:real), square(size:real)])`, then
     `z3_is_implied(size(circle(3.0)) = 3.0)` fails; enums `[red, orange]` and `[orange, apple]` turn `orange`
     into a value of the second.
-  - Fix: also check names against those already seen in the call, and raise the documented `permission_error`;
-    do the same for enum values.
 - [x] **10. An unbound value in a floating-point constant is taken as NaN** (`type_inference.pl:315`). Fixed in
   PR #69.
 
@@ -59,6 +58,13 @@ Fixed: 7 of 23. (Item 23 was found while fixing item 2.)
   - Confirmed: `z3_push('f\0\b'(1) = 1 and 'f\0\c'(1) = 2)` is inconsistent, since both functions become `f`.
     Unlikely in practice. Constants with such names are rejected.
   - Fix: have `atom_utf8` fail for them, and its callers check for that.
+
+- [ ] **24. SMT-LIB2 sorts with built-in names get the built-in meaning** (`prolog_sort_term` in
+  `z3_swi_foreign.c`).
+  - Confirmed: `(declare-sort regex 0)` makes its constants regular expressions, as `regex` is a built-in sort
+    here but not in SMT-LIB2.
+  - Fix: during import, reject uninterpreted sorts for which `builtin_sort_name` is true, inside arrays and
+    quantifiers too.
 
 ## Valid input rejected, or the wrong error
 
