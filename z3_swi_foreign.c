@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <stdatomic.h>
 #include <pthread.h>
+#include <wchar.h>
 #include <time.h>
 #include <limits.h>
 #include <math.h>
@@ -79,6 +80,67 @@ static void message(const char *prefix, const char *format, ...) {
 #define CHECK_ARITY(symbol, expected, arity) do {if (arity != expected) {ERROR("%s should have arity %d but has arity %lu\n", symbol, expected, arity); return NULL; }} while (false)
 
 #define MK_NUMERAL "mk_numeral"
+
+/*
+  Names of constants, functions and sorts are given to Z3, and read from it, as UTF-8. Every name must go
+  through these functions: the plain ones (PL_get_atom_chars, PL_atom_nchars, PL_new_atom and so on) are for
+  Latin-1, and give NULL, or the raw wide characters, for an atom that has others.
+  A string from get_atom_utf8 or atom_utf8 is valid until the current predicate unlocks its handle, so it
+  survives converting subterms. (PL_get_nchars's BUF_STACK would not do: its strings can pile up over many
+  calls, and SWI-Prolog then prints a C backtrace.)
+*/
+static _Thread_local char **converted_names = NULL;     // from PL_malloc
+static _Thread_local size_t num_converted_names = 0, max_converted_names = 0;
+
+static void free_converted_names(void) {
+  for (size_t i = 0; i < num_converted_names; i++) PL_free(converted_names[i]);
+  free(converted_names);
+  converted_names = NULL;
+  num_converted_names = max_converted_names = 0;
+}
+
+// The text of a. Never NULL: an atom without text, such as a handle, gives a name nothing else has.
+static const char *atom_utf8(atom_t a) {
+  const char *chars = PL_atom_nchars(a, NULL);     // the atom's own text; NULL if it has wide characters
+  if (chars != NULL) {
+    const char *c = chars;
+    while (*c != '\0' && (unsigned char) *c < 0x80) c++;
+    if (*c == '\0') return chars;                   // ASCII: no conversion needed
+  }
+  if (num_converted_names == max_converted_names) {
+    size_t new_max = max_converted_names == 0 ? 16 : 2 * max_converted_names;
+    char **grown = realloc(converted_names, new_max * sizeof(char *));
+    if (grown == NULL) return "<no memory>";
+    converted_names = grown;
+    max_converted_names = new_max;
+  }
+  size_t len;
+  char *s;
+  if (!PL_atom_mbchars(a, &len, &s, BUF_MALLOC | REP_UTF8)) return "<no text>";
+  converted_names[num_converted_names++] = s;
+  return s;
+}
+
+// The text of the atom in t. Fails, without an exception, if t is not an atom, or has a null character.
+static bool get_atom_utf8(term_t t, const char **s) {
+  atom_t a;
+  size_t len;
+  if (!PL_get_atom(t, &a) || !PL_is_atom(t)) return false;
+  const char *latin1 = PL_atom_nchars(a, &len);
+  if (latin1 != NULL && strlen(latin1) != len) return false;
+  const wchar_t *wide = latin1 == NULL ? PL_atom_wchars(a, &len) : NULL;
+  if (wide != NULL && wcslen(wide) != len) return false;
+  *s = atom_utf8(a);
+  return true;
+}
+
+static atom_t new_atom_utf8(const char *s) {
+  return PL_new_atom_mbchars(REP_UTF8, (size_t) -1, s);
+}
+
+static int put_atom_utf8(term_t t, const char *s) {
+  return PL_put_chars(t, PL_ATOM | REP_UTF8, (size_t) -1, s);
+}
 
 
 // To raise Prolog errors, we could use PL_raise_exception, but the _ex functions are recommended instead.
@@ -211,6 +273,7 @@ typedef struct ModelStruct *model_ref;
   An AST used after that needs its own reference: the declaration maps and the solver take theirs,
   z3_ast blobs take one in acquire_obj_blob, and initialize_handle takes one for the sorts in the handle.
 */
+static _Thread_local int locks_held = 0; // more than one if a signal handler uses another handle meanwhile
 static _Thread_local handle current_handle = NULL; // the handle this thread locked last
 
 // Keeps a until the current handle is unlocked, and returns it. a can be NULL, after an error.
@@ -474,6 +537,7 @@ static int lock_handle(term_t t, handle *hp) {
   }
   drain_pending(h);
   enter_handle(h);
+  locks_held++;
   *hp = h;
   return TRUE;
 }
@@ -481,6 +545,7 @@ static int lock_handle(term_t t, handle *hp) {
 static void unlock_handle(handle h) {
   leave_handle(h);
   pthread_mutex_unlock(&h->lock);
+  if (--locks_held == 0) free_converted_names();
 }
 
 /*
@@ -935,7 +1000,7 @@ static foreign_t z3_declarations_string_foreign_locked(handle h, term_t handle_t
   decl_map declaration_map = h->declarations;
   Z3_context ctx = h->ctx;
   Z3_string rstring =  Z3_ast_map_to_string(ctx, declaration_map);
-  return PL_unify_string_chars(result, rstring);
+  return PL_unify_chars(result, PL_STRING | REP_UTF8, (size_t) -1, rstring);
 }
 
 static foreign_t z3_enums_string_foreign_locked(handle h, term_t handle_term, term_t result);
@@ -954,7 +1019,7 @@ static foreign_t z3_enums_string_foreign_locked(handle h, term_t handle_term, te
   decl_map declaration_map = h->enum_declarations;
   Z3_context ctx = h->ctx;
   Z3_string rstring =  Z3_ast_map_to_string(ctx, declaration_map);
-  return PL_unify_string_chars(result, rstring);
+  return PL_unify_chars(result, PL_STRING | REP_UTF8, (size_t) -1, rstring);
 }
 
 
@@ -1121,8 +1186,8 @@ Z3_symbol mk_symbol(Z3_context ctx, term_t pl_term) {
 
   switch (term_type) {
   case PL_ATOM: {
-    char *chars;
-    int res = PL_get_atom_chars(pl_term, &chars);
+    const char *chars;
+    int res = get_atom_utf8(pl_term, &chars);
     if (!res) return NULL;
     DEBUG("mk_symbol got atom %s\n", chars);
     Z3_symbol s = Z3_mk_string_symbol(ctx, chars);
@@ -1140,8 +1205,7 @@ Z3_symbol mk_symbol(Z3_context ctx, term_t pl_term) {
   }
   case PL_STRING: {
     char *string;
-    size_t len;
-    int res = PL_get_string_chars(pl_term, &string, &len);
+    int res = PL_get_nchars(pl_term, NULL, &string, CVT_STRING | REP_UTF8);
     if (!res) return NULL;
     Z3_symbol s = Z3_mk_string_symbol(ctx, string);
     return s;
@@ -1309,8 +1373,8 @@ static foreign_t z3_declare_enum_foreign_locked(handle h, term_t handle_term, te
 
   Z3_context ctx = h->ctx;
 
-  char * sort_name_string;
-  if (!PL_get_atom_chars(sort_name_term, &sort_name_string)) {
+  const char * sort_name_string;
+  if (!get_atom_utf8(sort_name_term, &sort_name_string)) {
     if (PL_is_variable(sort_name_term)) return PL_instantiation_error(sort_name_term);
     return PL_type_error("atom", sort_name_term);
   }
@@ -1477,7 +1541,7 @@ static int datatype_term(Z3_context ctx, Z3_sort s, term_t term) {
   for (unsigned i = n; ok && i > 0; i--) {
     Z3_func_decl c = Z3_get_datatype_sort_constructor(ctx, s, i - 1);
     unsigned arity = Z3_get_domain_size(ctx, c);
-    atom_t name = PL_new_atom(Z3_get_symbol_string(ctx, Z3_get_decl_name(ctx, c)));
+    atom_t name = new_atom_utf8(Z3_get_symbol_string(ctx, Z3_get_decl_name(ctx, c)));
     if (arity == 0) {
       ok = PL_put_atom(ct, name);
     }
@@ -1485,7 +1549,7 @@ static int datatype_term(Z3_context ctx, Z3_sort s, term_t term) {
       term_t fields = PL_new_term_refs(arity), pair = PL_new_term_refs(2);
       for (unsigned j = 0; ok && j < arity; j++) {
         Z3_func_decl a = Z3_get_datatype_sort_constructor_accessor(ctx, s, i - 1, j);
-        ok = PL_put_atom_chars(pair, Z3_get_symbol_string(ctx, Z3_get_decl_name(ctx, a)))
+        ok = put_atom_utf8(pair, Z3_get_symbol_string(ctx, Z3_get_decl_name(ctx, a)))
           && prolog_sort_term(ctx, Z3_get_range(ctx, a), pair + 1)
           && PL_cons_functor(fields + j, PL_new_functor(PL_new_atom(":"), 2), pair, pair + 1);
       }
@@ -1495,7 +1559,7 @@ static int datatype_term(Z3_context ctx, Z3_sort s, term_t term) {
     ok = ok && PL_cons_list(list, ct, list);
   }
   term_t args = PL_new_term_refs(2);
-  return ok && PL_put_atom_chars(args, Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, s)))
+  return ok && put_atom_utf8(args, Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, s)))
     && PL_put_term(args + 1, list)
     && PL_cons_functor(term, PL_new_functor(PL_new_atom("datatype"), 2), args, args + 1);
 }
@@ -1529,7 +1593,7 @@ static int check_unused(handle h, const char *name, size_t arity) {
   if (get_function_declaration(h->ctx, h->declarations, name, arity) == NULL
       && get_function_declaration(h->ctx, h->enum_declarations, name, arity) == NULL) return TRUE;
   term_t culprit = PL_new_term_ref(), args = PL_new_term_refs(2);
-  return PL_put_atom_chars(args, name) && PL_put_int64(args + 1, (int64_t) arity)
+  return put_atom_utf8(args, name) && PL_put_int64(args + 1, (int64_t) arity)
     && PL_cons_functor(culprit, PL_new_functor(PL_new_atom("/"), 2), args, args + 1)
     && PL_permission_error("declare", "function", culprit);
 }
@@ -1556,7 +1620,7 @@ static foreign_t z3_declare_datatypes_foreign_locked(handle h, term_t specs) {
     if (nd == MAX_DATATYPES) return PL_resource_error("datatypes");
     if (!PL_get_arg(1, head, arg)) return FALSE;
     if (!PL_get_atom_ex(arg, &names[nd])) return FALSE;
-    const char *name = PL_atom_chars(names[nd]);
+    const char *name = atom_utf8(names[nd]);
     if (builtin_sort_name(name)) return PL_permission_error("declare", "datatype", arg);
     if (Z3_ast_map_contains(ctx, h->enum_sorts, mk_ast_key(ctx, name, 0))) return PL_permission_error("declare", "datatype", arg);
     for (size_t i = 0; i < nd; i++) if (names[i] == names[nd]) return PL_permission_error("declare", "datatype", arg);
@@ -1577,7 +1641,7 @@ static foreign_t z3_declare_datatypes_foreign_locked(handle h, term_t specs) {
   int ok = TRUE;
 
   for (size_t d = 0; ok && d < nd; d++) {
-    sort_names[d] = Z3_mk_string_symbol(ctx, PL_atom_chars(names[d]));
+    sort_names[d] = Z3_mk_string_symbol(ctx, atom_utf8(names[d]));
     size_t nc = 0;
     term_t ct = PL_copy_term_ref(constructor_lists + d), c = PL_new_term_ref();
     while (PL_get_list(ct, c, ct)) nc++;
@@ -1591,7 +1655,7 @@ static foreign_t z3_declare_datatypes_foreign_locked(handle h, term_t specs) {
       atom_t cname;
       size_t arity;
       if (!PL_get_name_arity(c, &cname, &arity)) { ok = PL_type_error("datatype_constructor", c); break; }
-      const char *cname_s = PL_atom_chars(cname);
+      const char *cname_s = atom_utf8(cname);
       char *is_name = recognizer_name(cname_s);
       if (is_name == NULL) { ok = PL_resource_error("memory"); break; }
       ok = check_unused(h, cname_s, arity) && check_unused(h, is_name, 1);
@@ -1607,8 +1671,8 @@ static foreign_t z3_declare_datatypes_foreign_locked(handle h, term_t specs) {
           ok = PL_type_error("datatype_field", field);
           break;
         }
-        ok = check_unused(h, PL_atom_chars(fa), 1);
-        field_names[j - 1] = Z3_mk_string_symbol(ctx, PL_atom_chars(fa));
+        ok = check_unused(h, atom_utf8(fa), 1);
+        field_names[j - 1] = Z3_mk_string_symbol(ctx, atom_utf8(fa));
         size_t ref = nd;
         if (ok && PL_get_atom(fsort, &sa)) {
           for (size_t i = 0; i < nd; i++) if (names[i] == sa) ref = i;
@@ -1708,7 +1772,7 @@ static foreign_t z3_datatype_declarations_foreign_locked(handle h, term_t result
     // The key is the Z3 term Name / Arity (see mk_ast_key); converted, it would read Name div Arity.
     Z3_app key_app = Z3_to_app(ctx, key);
     term_t parts0 = PL_new_term_refs(2);
-    ok = PL_put_atom_chars(parts0, Z3_get_symbol_string(ctx, Z3_get_decl_name(ctx, Z3_get_app_decl(ctx, Z3_to_app(ctx, Z3_get_app_arg(ctx, key_app, 0))))))
+    ok = put_atom_utf8(parts0, Z3_get_symbol_string(ctx, Z3_get_decl_name(ctx, Z3_get_app_decl(ctx, Z3_to_app(ctx, Z3_get_app_arg(ctx, key_app, 0))))))
       && PL_put_int64(parts0 + 1, arity)
       && PL_cons_functor(key_term, PL_new_functor(PL_new_atom("/"), 2), parts0, parts0 + 1);
     if (ok && arity == 0) {
@@ -1751,8 +1815,8 @@ static foreign_t z3_remove_declaration_foreign_locked(handle h, term_t handle_te
   int rval = TRUE;
   (void) rval; (void) handle_term;
   int arity;
-  char *name_string;
-  if (!PL_get_atom_chars(name_term, &name_string)) {
+  const char *name_string;
+  if (!get_atom_utf8(name_term, &name_string)) {
     if (PL_is_variable(name_term)) return PL_instantiation_error(name_term);
     return PL_type_error("atom", name_term);
   }
@@ -2031,7 +2095,7 @@ static int register_parsed_datatype(handle h, Z3_sort s, term_t term) {
 // Name(ArgSort, ...):Sort for a function.
 static int declaration_term(Z3_context ctx, Z3_func_decl d, term_t term) {
   unsigned arity = Z3_get_domain_size(ctx, d);
-  atom_t name = PL_new_atom(Z3_get_symbol_string(ctx, Z3_get_decl_name(ctx, d)));
+  atom_t name = new_atom_utf8(Z3_get_symbol_string(ctx, Z3_get_decl_name(ctx, d)));
   term_t left = PL_new_term_ref(), range = PL_new_term_ref();
   int ok = prolog_sort_term(ctx, Z3_get_range(ctx, d), range);
   if (ok && arity == 0) {
@@ -2250,7 +2314,7 @@ static int prolog_sort_term(Z3_context ctx, Z3_sort sort, term_t term) {
     if (Z3_is_re_sort(ctx, sort) && Z3_is_string_sort(ctx, Z3_get_re_sort_basis(ctx, sort))) {
       return PL_put_atom_chars(term, "regex");
     }
-    return PL_put_atom_chars(term, Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, sort)));
+    return put_atom_utf8(term, Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, sort)));
   }
 }
 
@@ -2407,7 +2471,7 @@ static int fp_conversion_to_term(const Z3_context ctx, Z3_ast ast, Z3_decl_kind 
     ? PL_put_int64(args + arity, Z3_get_bv_sort_size(ctx, sort))
     : fp_sort_to_term(ctx, sort, args + arity);
   term_t result = PL_new_term_ref();
-  return ok && PL_cons_functor_v(result, PL_new_functor(PL_new_atom(name), arity + 1), args)
+  return ok && PL_cons_functor_v(result, PL_new_functor(new_atom_utf8(name), arity + 1), args)
     && PL_unify(term, result);
 }
 
@@ -2436,7 +2500,7 @@ static int bv_parametric_to_term(const Z3_context ctx, Z3_func_decl decl, unsign
   }
   term_t result = PL_new_term_ref();
   return PL_put_term(args + num_params, subterms)
-    && PL_cons_functor_v(result, PL_new_functor(PL_new_atom(name), num_params + 1), args)
+    && PL_cons_functor_v(result, PL_new_functor(new_atom_utf8(name), num_params + 1), args)
     && PL_unify(term, result);
 }
 
@@ -2561,7 +2625,7 @@ static foreign_t quantifier_to_term(const Z3_context ctx, Z3_ast ast, term_t ter
   PL_put_nil(vars);
   int ok = TRUE;
   for (unsigned i = 0; i < n; i++) {
-    names[i] = PL_new_atom(Z3_get_symbol_string(ctx, Z3_get_quantifier_bound_name(ctx, ast, i)));
+    names[i] = new_atom_utf8(Z3_get_symbol_string(ctx, Z3_get_quantifier_bound_name(ctx, ast, i)));
   }
   for (unsigned i = n; ok && i > 0; i--) { // build the list from the end
     PL_put_atom(name, names[i - 1]);
@@ -2575,7 +2639,7 @@ static foreign_t quantifier_to_term(const Z3_context ctx, Z3_ast ast, term_t ter
   ok = ok && ast_to_term_scoped(ctx, Z3_get_quantifier_body(ctx, ast), body, &inner);
   term_t result = PL_new_term_ref();
   const char *q = Z3_is_quantifier_forall(ctx, ast) ? "forall" : "exists";
-  ok = ok && PL_cons_functor(result, PL_new_functor(PL_new_atom(q), 2), vars, body)
+  ok = ok && PL_cons_functor(result, PL_new_functor(new_atom_utf8(q), 2), vars, body)
           && PL_unify(term, result);
   for (unsigned i = 0; i < n; i++) PL_unregister_atom(names[i]);
   free(names);
@@ -2704,7 +2768,7 @@ static foreign_t ast_to_term_scoped(const Z3_context ctx, Z3_ast ast, term_t ter
       Z3_func_decl c = Z3_get_decl_func_decl_parameter(ctx, decl, 0);
       char *name = recognizer_name(Z3_get_symbol_string(ctx, Z3_get_decl_name(ctx, c)));
       if (name == NULL) return PL_resource_error("memory");
-      int ok = PL_cons_functor_v(t, PL_new_functor(PL_new_atom(name), 1), subterms) && PL_unify(term, t);
+      int ok = PL_cons_functor_v(t, PL_new_functor(new_atom_utf8(name), 1), subterms) && PL_unify(term, t);
       free(name);
       return ok;
     }
@@ -2730,11 +2794,11 @@ static foreign_t ast_to_term_scoped(const Z3_context ctx, Z3_ast ast, term_t ter
     }
     const char *prolog_name = string_operation_name(Z3_get_decl_kind(ctx, decl));
     if (prolog_name != NULL) {
-      func = PL_new_functor(PL_new_atom(prolog_name), arity);
+      func = PL_new_functor(new_atom_utf8(prolog_name), arity);
     }
     else {
       Z3_string str = Z3_get_symbol_string(ctx, symbol);
-      func = PL_new_functor(PL_new_atom(str), arity);
+      func = PL_new_functor(new_atom_utf8(str), arity);
     }
     if (!PL_cons_functor_v(t, func, subterms)) {
       return FALSE;
@@ -2793,7 +2857,7 @@ static foreign_t z3_ast_string_foreign_locked(handle h, term_t handle_term, term
     return rval;
   }
   Z3_string rstring = Z3_ast_to_string(h->ctx, z3_form);
-  return PL_unify_string_chars(result, rstring);
+  return PL_unify_chars(result, PL_STRING | REP_UTF8, (size_t) -1, rstring);
 }
 
 /*
@@ -3190,7 +3254,7 @@ static int add_objective(handle h, Z3_optimize o, term_t objective, struct objec
   if (!PL_get_name_arity(objective, &name, &arity)) {
     return PL_domain_error("z3_objective", objective);
   }
-  const char *n = PL_atom_nchars(name, NULL);
+  const char *n = atom_utf8(name);
   term_t arg = PL_new_term_ref();
   if ((strcmp(n, "minimize") == 0 || strcmp(n, "maximize") == 0) && arity == 1) {
     if (!PL_get_arg(1, objective, arg)) return FALSE;
@@ -3352,7 +3416,7 @@ Z3_func_decl make_function_declaration(handle h, const term_t formula, term_t ra
      return NULL;
    }
 
-   const char *name_string = PL_atom_nchars(name, NULL);
+   const char *name_string = atom_utf8(name);
    DEBUG("Making function declaration based on %s/%lu\n", name_string, arity);
    const Z3_symbol symbol = Z3_mk_string_symbol(ctx, name_string);
    Z3_sort *domain = malloc(sizeof(Z3_sort) * arity);
@@ -3491,7 +3555,7 @@ static foreign_t else_to_term(Z3_context ctx, Z3_func_decl fdecl, Z3_ast felse, 
   for (unsigned i = 0; i < n; i++) {   // reversed, as variable_to_term counts from the last name
     char name[32];
     snprintf(name, sizeof name, "x!%u", n - 1 - i);
-    names[i] = PL_new_atom(name);
+    names[i] = new_atom_utf8(name);
   }
   bool used = false;
   struct scope args = { .outer = NULL, .num_names = n, .names = names, .used = &used, .typed_numerals = false };
@@ -3576,7 +3640,7 @@ foreign_t model_functions(Z3_context ctx, Z3_model m, term_t list) {
       {
         const Z3_string function_name = Z3_get_symbol_string(ctx, symbol);
         DEBUG("Making func using %s\n", function_name);
-        func = PL_new_functor(PL_new_atom(function_name), arity);
+        func = PL_new_functor(new_atom_utf8(function_name), arity);
       }
       if (!PL_cons_functor_v(lhs, func, subterms)) {
         Z3_func_entry_dec_ref(ctx, point);
@@ -3639,7 +3703,7 @@ foreign_t model_functions(Z3_context ctx, Z3_model m, term_t list) {
     bool ok;
     { // brackets here to make sure function_name is not reused:
       const Z3_string function_name = Z3_get_symbol_string(ctx, symbol);
-      ok = PL_put_atom_chars(fname_term, function_name);
+      ok = put_atom_utf8(fname_term, function_name);
     }
     
     ok = ok && PL_put_integer(arity_term, arity);
@@ -3683,9 +3747,9 @@ foreign_t model_constants(const Z3_context ctx, const Z3_model m, term_t list) {
     term_t rhs = lhs + 1;
     term_t pair = lhs + 2;
     
-    int res = PL_put_atom_chars(lhs, constant_name);
+    int res = put_atom_utf8(lhs, constant_name);
     if (!res) {
-      ERROR("PL_put_atom_chars failed\n");
+      ERROR("could not make an atom of a constant name\n");
       return FALSE;
     }
 
@@ -3781,8 +3845,8 @@ Z3_sort mk_sort(handle h, term_t expression) {
   Z3_context ctx = h->ctx;
   switch (PL_term_type(expression)) {
   case PL_ATOM: {
-    char *name_string;
-    int res = PL_get_atom_chars(expression, &name_string);
+    const char *name_string;
+    int res = get_atom_utf8(expression, &name_string);
     if (!res) {
       return NULL;
     }
@@ -3847,7 +3911,7 @@ Z3_sort mk_sort(handle h, term_t expression) {
       return FALSE;
     }
 
-    const char *name_string = PL_atom_nchars(name, NULL);
+    const char *name_string = atom_utf8(name);
     // INFO("sort expression %s has arity %lu\n", name_string, arity);
 
     if (strcmp(name_string, "array") == 0) { // array(IndexSort, ValueSort)
@@ -4494,7 +4558,7 @@ static Z3_ast algebraic_from_term(const handle h, const term_t formula) {
   size_t root_arity;
   if (!PL_get_arg(1, formula, approx) || !PL_get_arg(2, formula, root)
       || !PL_get_name_arity(root, &root_name, &root_arity)
-      || root_arity != 2 || strcmp(PL_atom_nchars(root_name, NULL), "root") != 0
+      || root_arity != 2 || strcmp(atom_utf8(root_name), "root") != 0
       || !PL_get_arg(1, root, coeffs) || !PL_get_arg(2, root, index_term)) {
     ERROR("algebraic/2: expected algebraic(Approx, root(Coefficients, Index))\n");
     return NULL;
@@ -4612,11 +4676,11 @@ static Z3_ast quantifier_from_term(const handle h, decl_map declaration_map, con
   Z3_ast result = NULL;
   int ok = TRUE;
   for (size_t i = 0; ok && PL_get_list(tail, head, tail); i++) {
-    atom_t functor_name; size_t functor_arity; char *chars; atom_t a;
+    atom_t functor_name; size_t functor_arity; const char *chars; atom_t a;
     ok = PL_get_name_arity(head, &functor_name, &functor_arity) && functor_arity == 2
-      && strcmp(PL_atom_nchars(functor_name, NULL), ":") == 0
+      && strcmp(atom_utf8(functor_name), ":") == 0
       && PL_get_arg(1, head, name) && PL_get_arg(2, head, sort_term)
-      && PL_get_atom(name, &a) && PL_get_atom_chars(name, &chars);
+      && PL_get_atom(name, &a) && get_atom_utf8(name, &chars);
     if (!ok) { ERROR("forall/exists: each bound variable should be Name:Sort\n"); break; }
     Z3_sort sort = mk_sort(h, sort_term);
     if (sort == NULL) { ok = FALSE; break; }
@@ -4677,14 +4741,14 @@ static Z3_ast fp_value_from_term(const handle h, decl_map declaration_map, const
   if (!PL_get_arg(1, formula, value) || !PL_get_arg(2, formula, sort_term)) return NULL;
   Z3_sort sort = fp_sort_from_term(h, sort_term, "fp_value");
   if (sort == NULL) return NULL;
-  char *name;
-  if (PL_get_atom_chars(value, &name)) {
+  const char *name;
+  if (get_atom_utf8(value, &name)) {
     if (strcmp(name, "nan") == 0) return Z3_mk_fpa_nan(ctx, sort);
     if (strcmp(name, "inf") == 0) return Z3_mk_fpa_inf(ctx, sort, false);
   }
   if (PL_is_functor(value, PL_new_functor(PL_new_atom("-"), 1))) {
     term_t arg = PL_new_term_ref();
-    if (PL_get_arg(1, value, arg) && PL_get_atom_chars(arg, &name) && strcmp(name, "inf") == 0) {
+    if (PL_get_arg(1, value, arg) && get_atom_utf8(arg, &name) && strcmp(name, "inf") == 0) {
       return Z3_mk_fpa_inf(ctx, sort, true);
     }
   }
@@ -4774,8 +4838,8 @@ Z3_ast term_to_ast(const handle h, decl_map declaration_map, const term_t formul
 
   // ********************************************* atom, string, integer cases ****************************************/
   case PL_ATOM: {
-    char *atom_string;
-    int res = PL_get_atom_chars(formula, &atom_string);
+    const char *atom_string;
+    int res = get_atom_utf8(formula, &atom_string);
     if (!res) {
       return NULL;
     }
@@ -4938,7 +5002,7 @@ Z3_ast term_to_ast(const handle h, decl_map declaration_map, const term_t formul
     }
     DEBUG("arity is %lu\n", arity);
 
-    const char *name_string = PL_atom_nchars(name, NULL); // PL_atom_chars(name) is deprecated.
+    const char *name_string = atom_utf8(name);
     DEBUG("functor name: %s\n", name_string);
 
     if (strcmp(name_string, ":")==0) { // Path where : is not handled at the Prolog level but given directly to Z3
@@ -5339,8 +5403,8 @@ static foreign_t map_test_foreign_locked(handle h, term_t handle_term, term_t st
   (void) rval; (void) handle_term;
 
   if (!PL_is_atom(string_atom)) return FALSE;
-  char *name_string;
-  rval = PL_get_atom_chars(string_atom, &name_string);
+  const char *name_string;
+  rval = get_atom_utf8(string_atom, &name_string);
   if (!rval) return rval;
   
   Z3_context ctx = h->ctx;

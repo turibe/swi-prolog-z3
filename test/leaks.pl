@@ -63,6 +63,8 @@ iteration(I) :-
     z3_declare_enum(H, color, [red, green, blue]),
     z3_declare_function(H, f(int), int),
     z3_assert(H, a:int > I),
+    z3_declare_function(H, 'λ'(int), int),         % names outside Latin-1
+    z3_assert(H, 'λ'('μ':int) = 1),
     z3_assert(H, f(a) = (b:int) + 1),
     z3_assert(H, c:color <> red),
     z3_assert(H, bv:bv(8) = int2bv(8, 5)),
