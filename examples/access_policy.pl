@@ -148,7 +148,8 @@ question(second_opinion,
          "Written in SMT-LIB2, for any solver: is the leak possible with each policy?").
 
 % Without this, Z3 could choose a path with any characters. It is only for the examples where Z3 chooses the path: Z3
-% can get stuck, ignoring a timeout, if a path that has to match a regular expression is then set to a known one.
+% 5.3.3 to 5.4.2 can get stuck, ignoring a timeout, if a path that has to match a regular expression is then set to a
+% known one, and another formula is pushed. (5.5.0 does not have this problem.)
 push_well_formed_path :-
     matches(resource, "(/[a-z][a-z0-9]*(\\.[a-z]+)?)+", Path),
     z3_push(Path).
