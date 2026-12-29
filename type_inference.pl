@@ -299,6 +299,7 @@ bv_special(concat).
 %! canonical_sort(+Sort, -Canonical) is det.
 %  Canonical is Sort with each IEEE format name replaced by its fp(Ebits, Sbits) form, so that
 %  float32 and fp(8, 24) are the same sort, and integer and boolean by int and bool. float and double are errors: they once meant real.
+%  So are SMT-LIB2's names, such as 'Int'.
 canonical_sort(S, C) :- var(S), !, C = S.   % after the cut, since C can be bound: the sort expected here
 canonical_sort(integer, int) :- !.
 canonical_sort(boolean, bool) :- !.
@@ -308,8 +309,17 @@ canonical_sort(float64, fp(11, 53)) :- !.
 canonical_sort(float128, fp(15, 113)) :- !.
 canonical_sort(S, _) :- memberchk(S, [float, double]), !,
     domain_error(sort, S, "use real, or IEEE floating point float16, float32, float64, float128 or fp(Ebits, Sbits)").
+canonical_sort(S, _) :- smtlib2_sort_name(S), !,
+    domain_error(sort, S, "SMT-LIB2's name of a sort: use int, bool, real, string, regex, bv(N), array(I, V) and so on").
 canonical_sort(array(I, V), array(CI, CV)) :- !, canonical_sort(I, CI), canonical_sort(V, CV).
 canonical_sort(S, S).
+
+% SMT-LIB2's names of built-in sorts. (predefined_sorts in z3_swi_foreign.c has them too.) As names of sorts here, they
+% would probably be mistakes, and z3_smtlib2/1 could not write them.
+smtlib2_sort_name(S) :-
+    atom(S),
+    memberchk(S, ['Int', 'Bool', 'Real', 'String', 'RegLan', 'RegEx', 'Seq', 'Array', 'BitVec', 'RoundingMode',
+                  'FloatingPoint', 'Float16', 'Float32', 'Float64', 'Float128']).
 
 % domain_error/2 with a hint about what to use instead.
 domain_error(Type, Value, Hint) :- throw(error(domain_error(Type, Value), context(_, Hint))).

@@ -104,7 +104,7 @@ static const char *atom_utf8(atom_t a) {
   size_t length;
   const char *chars = PL_atom_nchars(a, &length);  // the atom's own text; NULL if it has wide characters
   if (chars != NULL) {
-    if (strlen(chars) != length) return NULL;
+    if (length == 0 || strlen(chars) != length) return NULL;
     const char *c = chars;
     while (*c != '\0' && (unsigned char) *c < 0x80) c++;
     if (*c == '\0') return chars;                   // ASCII: no conversion needed
@@ -123,7 +123,7 @@ static const char *atom_utf8(atom_t a) {
   return strlen(s) == len ? s : NULL;
 }
 
-// The text of the atom in t. Fails, without an exception, if t is not an atom, or has a null character.
+// The text of the atom in t. Fails, without an exception, if t is not an atom, is empty, or has a null character.
 static bool get_atom_utf8(term_t t, const char **s) {
   atom_t a;
   if (!PL_get_atom(t, &a) || !PL_is_atom(t)) return false;
@@ -1630,6 +1630,10 @@ static const struct predefined_sort {
   { "roundingmode", Z3_mk_fpa_rounding_mode_sort },
   { "float", NULL },
   { "double", NULL },
+  // SMT-LIB2's names, which an exported script could not declare (canonical_sort/2 has them too):
+  { "Int", NULL }, { "Bool", NULL }, { "Real", NULL }, { "String", NULL }, { "RegLan", NULL }, { "RegEx", NULL },
+  { "Seq", NULL }, { "Array", NULL }, { "BitVec", NULL }, { "RoundingMode", NULL }, { "FloatingPoint", NULL },
+  { "Float16", NULL }, { "Float32", NULL }, { "Float64", NULL }, { "Float128", NULL },
 };
 
 // The entry for name in predefined_sorts, or NULL.
@@ -1700,7 +1704,13 @@ static foreign_t z3_declare_datatypes_foreign_locked(handle h, term_t specs) {
     if (Z3_ast_map_contains(ctx, h->enum_sorts, mk_ast_key(ctx, name, 0))) return PL_permission_error("declare", "datatype", arg);
     for (size_t i = 0; i < nd; i++) if (names[i] == names[nd]) return PL_permission_error("declare", "datatype", arg);
     if (!PL_get_arg(2, head, constructor_lists + nd)) return FALSE;
-    if (!PL_is_list(constructor_lists + nd) || PL_get_nil(constructor_lists + nd)) {
+    switch (PL_skip_list(constructor_lists + nd, 0, NULL)) {
+    case PL_LIST:
+      if (!PL_get_nil(constructor_lists + nd)) break;
+      return PL_type_error("non_empty_list", constructor_lists + nd);
+    case PL_PARTIAL_LIST:
+      return PL_instantiation_error(constructor_lists + nd);
+    default:
       return PL_type_error("non_empty_list", constructor_lists + nd);
     }
     nd++;
@@ -2072,8 +2082,9 @@ static unsigned map_declarations(Z3_context ctx, decl_map map, Z3_symbol **names
 struct collected {
   unsigned *ids; size_t id_capacity, id_count;
   Z3_func_decl *decls; size_t decl_capacity, decl_count;
-  Z3_sort *sorts; size_t sort_capacity, sort_count;   // the datatype sorts used
+  Z3_sort *sorts; size_t sort_capacity, sort_count;   // the datatype and uninterpreted sorts used
   Z3_sort clash;             // a sort of the script whose name means another sort in formulas, or NULL
+  Z3_sort unsupported;       // a sort that formulas do not have, or NULL
 };
 
 // Adds id to the visited set; false if it was there already (or memory ran out, set *failed).
@@ -2110,25 +2121,38 @@ static void add_declaration(struct collected *c, Z3_func_decl d, bool *failed) {
   c->decls[c->decl_count++] = d;
 }
 
-// Notes that the formulas use the sort s: adds to c the datatypes in it, those only used in an array or in another
+// Notes that the formulas use the sort s: adds to c the datatypes and uninterpreted sorts in it, those only used in an array or in another
 // datatype's fields included. Sets c->clash if one of its sorts is one that a script declares under the name of a
 // built-in sort. Such names, as regex or real, are free in SMT-LIB2, but would mean the built-in sort in formulas.
+// Sets c->unsupported if one is a sort that prolog_sort_term cannot write: an array with several indexes, another of
+// Z3's sorts, such as (Seq Int), or a second one with the same name, as (P Int) and (P Bool) are both only P there.
 static void add_sort(Z3_context ctx, struct collected *c, Z3_sort s, bool *failed) {
-  switch (Z3_get_sort_kind(ctx, s)) {
+  const Z3_sort_kind kind = Z3_get_sort_kind(ctx, s);
+  switch (kind) {
   case Z3_ARRAY_SORT:
+    if (Z3_get_array_arity(ctx, s) != 1) c->unsupported = s;
     add_sort(ctx, c, Z3_get_array_sort_domain(ctx, s), failed);
     add_sort(ctx, c, Z3_get_array_sort_range(ctx, s), failed);
     return;
   case Z3_UNINTERPRETED_SORT:
     if (find_predefined_sort(Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, s))) != NULL) c->clash = s;
-    return;
-  case Z3_DATATYPE_SORT:
     break;
+  case Z3_DATATYPE_SORT:
+    if (builtin_sort_name(Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, s)))) c->clash = s;
+    break;
+  case Z3_INT_SORT: case Z3_REAL_SORT: case Z3_BOOL_SORT: case Z3_BV_SORT:
+  case Z3_FLOATING_POINT_SORT: case Z3_ROUNDING_MODE_SORT:
+    return;
   default:
+    if (Z3_is_string_sort(ctx, s)) return;
+    if (Z3_is_re_sort(ctx, s) && Z3_is_string_sort(ctx, Z3_get_re_sort_basis(ctx, s))) return;
+    c->unsupported = s;
     return;
   }
-  for (size_t i = 0; i < c->sort_count; i++) if (c->sorts[i] == s) return;
-  if (builtin_sort_name(Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, s)))) c->clash = s;
+  for (size_t i = 0; i < c->sort_count; i++) {
+    if (c->sorts[i] == s) return;
+    if (kind == Z3_UNINTERPRETED_SORT && Z3_get_sort_name(ctx, c->sorts[i]) == Z3_get_sort_name(ctx, s)) c->unsupported = s;
+  }
   if (c->sort_count == c->sort_capacity) {
     size_t cap = c->sort_capacity ? 2 * c->sort_capacity : 8;
     Z3_sort *sorts = realloc(c->sorts, cap * sizeof(Z3_sort));
@@ -2136,6 +2160,7 @@ static void add_sort(Z3_context ctx, struct collected *c, Z3_sort s, bool *faile
     c->sorts = sorts; c->sort_capacity = cap;
   }
   c->sorts[c->sort_count++] = s;      // before its fields, which can have sort s
+  if (kind != Z3_DATATYPE_SORT) return;
   for (unsigned i = 0; i < Z3_get_datatype_sort_num_constructors(ctx, s); i++) {
     Z3_func_decl constructor = Z3_get_datatype_sort_constructor(ctx, s, i);
     for (unsigned j = 0; j < Z3_get_domain_size(ctx, constructor); j++) {
@@ -2271,9 +2296,14 @@ static foreign_t z3_parse_smtlib2_foreign_locked(handle h, term_t string_term, t
     ok = put_atom_utf8(dterm, Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, c.clash)))
       && PL_permission_error("declare", "sort", dterm);         // FALSE
   }
+  else if (c.unsupported != NULL) {
+    ok = put_atom_utf8(dterm, Z3_sort_to_string(ctx, c.unsupported))
+      && PL_domain_error("supported_smtlib2_sort", dterm);      // FALSE
+  }
   // The enumeration sorts first, at the end of the list, so their values are declared when the
   // functions are.
   for (size_t i = c.sort_count; ok && i > 0; i--) {
+    if (Z3_get_sort_kind(ctx, c.sorts[i - 1]) != Z3_DATATYPE_SORT) continue;
     ok = register_parsed_datatype(h, c.sorts[i - 1], dterm) && PL_cons_list(dlist, dterm, dlist);
   }
   free(c.sorts);
@@ -3982,7 +4012,7 @@ Z3_sort mk_sort(handle h, term_t expression) {
     const struct predefined_sort *predefined = find_predefined_sort(name_string);
     if (predefined != NULL) {
       if (predefined->make != NULL) return KEEP(Z3_sort, predefined->make(ctx));
-      ERROR("%s is not a sort: use real, or IEEE floating point float16, float32, float64, float128 or fp(Ebits, Sbits)\n", name_string);
+      ERROR("%s is not a sort: use int, bool, real, string, regex, array(I, V), bv(N), or IEEE floating point float16, float32, float64, float128 or fp(Ebits, Sbits)\n", name_string);
       return NULL;
     }
     // Check if there's an enumeration sort for it:
