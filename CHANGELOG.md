@@ -43,6 +43,12 @@
   `const_array(int, 0)`; an `add/1` that raised an error could leave symbols declared, so that a later one failed;
   and `save_formulas/1` lost the link between formulas that share a Prolog variable (files saved before do not have
   it).
+- **Fixed**: `isoneof`, `alldifferent` and quantifiers can be used inside each other, as in
+  `forall([x:int], exists([y], y > x))` with no sort for `y`; the inner ones were not expanded.
+- **Fixed**: `z3_eval/2` accepts `isoneof`, `alldifferent` and annotated function terms, as in `f(a:int):int`, and
+  objectives of `z3_optimize/2` accept the first two.
+- **Fixed**: `z3_minimal_core/2` could raise a `type_error` if a formula outside the core had a sort annotation
+  that the core needed.
 - **Fixed**: `z3_declare_enum/2` could crash if a datatype of the same name had been rejected. It now raises a
   `permission_error`. The C code has changed: run `make`.
 
