@@ -81,6 +81,8 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
                   algebraic_value/1,
                   mappable_symbol/1,
                   parameters/2,
+                  builtin_constant/1,
+                  reserved_function/1,
                   quantifier/3,
                   typecheck_term/5
               ]).
@@ -202,10 +204,12 @@ reset_globals :-
 %! z3_declare_enum(+EnumName,+ValueList)
 %  Declares the given enum type, as ranging over the given list of values. This is not undone by
 %  backtracking; z3_reset/0 clears it. Declaring it again with the same values, in any order, does
-%  nothing, so code that declares its enums can run more than once; with other values, or with a built-in
-%  constant such as `true` as a value, it raises a `permission_error`.
+%  nothing, so code that declares its enums can run more than once; with other values, it raises a
+%  `permission_error`. So does a value that is a built-in constant such as `true`, a value of another
+%  enumeration, a constant in the formulas pushed so far, or given twice.
 z3_declare_enum(N,V) :- check_enum_values(V),
                         get_global_handle(H),
+                        drop_undone_declarations(H),
                         z3_declare_enum(H,N,V),
                         add_datatype_functions_to_type_map(H).
 
@@ -235,8 +239,17 @@ z3_declare_datatypes(Datatypes) :-
            ;   permission_error(declare, function, Name)
            )),
     (get_global_handle(H) -> true ; new_global_handle(H)),
+    drop_undone_declarations(H),
     z3_declare_datatypes(H, Datatypes),
     add_datatype_functions_to_type_map(H).
+
+% With no formulas pushed, any constants and functions still declared are from formulas undone by backtracking,
+% which the next push would clear (see push_formula/3). Their names can be used for something else.
+drop_undone_declarations(H) :-
+    (   b_getval(solver_depth, 0)
+    ->  z3_reset_declarations(H)
+    ;   true
+    ).
 
 % The names a constructor declares: its own, its recognizer's, and its fields'.
 datatype_function_name(C, Name) :-
@@ -822,15 +835,33 @@ z3_smtlib2(String) :-
 %  z3_declare_datatypes/1, unless they already are, with the same constructors; like
 %  z3_declare_datatypes/1, this is not undone by backtracking. Fails, printing Z3's message, if
 %  String does not parse. Raises `domain_error(supported_smtlib2_operation, Name/Arity)` if String uses
-%  a Z3 operation that formulas do not have, such as `abs`.
+%  a Z3 operation that formulas do not have, such as `abs`, and a `permission_error` if String declares a
+%  function with a reserved name, such as `minus`, or a constant such as `rne`.
 z3_smtlib2_formulas(String, Formulas) :-
     setup_call_cleanup(z3_new_handle(H),
                        z3_parse_smtlib2(H, String, Formulas0, Declarations),
                        z3_free_handle(H)),
+    maplist(check_not_reserved, Declarations),
     maplist(annotate_formula(Declarations), Formulas0, Formulas),
     findall(Name, (member(Name:_, Declarations), atom(Name)), Constants),
     reserve_var_names(Constants),
     ensure_datatypes(Declarations).
+
+% Raises an error if a declaration of a script has a name that means something else in formulas.
+check_not_reserved(Name:_) :- atom(Name), !, check_constant_name(Name).
+check_not_reserved(Function:_) :- !,
+    functor(Function, Name, _),
+    (   reserved_function(Name)
+    ->  permission_error(declare, function, Name)
+    ;   true
+    ).
+check_not_reserved(datatype(_, _)).      % z3_declare_datatypes/1 checks these
+
+check_constant_name(Name) :-
+    (   builtin_constant(Name)
+    ->  permission_error(declare, constant, Name)
+    ;   true
+    ).
 
 % Declares the datatypes in Declarations (datatype(Name, Constructors) terms, from z3_parse_smtlib2/4)
 % that are not declared yet, together, since they can refer to each other. One already declared must
@@ -876,6 +907,7 @@ annotate(X, _, X) :- \+ compound(X), !.
 annotate(Q, Ds, A) :-
     quantifier(Q, Vars, Body), !,
     findall(Name, (member(V, Vars), (V = Name:_ -> true ; V = Name)), Bound),
+    maplist(check_constant_name, Bound),
     exclude([N:_]>>memberchk(N, Bound), Ds, Inner),
     annotate(Body, [bound(Bound)|Inner], Body1),
     Q =.. [Quantifier, _, _],
@@ -2125,6 +2157,23 @@ test(unsupported_operation, [forall(member(F-Op, ["(= (abs x) 7)"-abs/1,
     format(string(S), "(declare-const x Int) (declare-const b (_ BitVec 8)) (assert ~s)", [F]),
     z3_smtlib2_formulas(S, _).
 
+% A function that a script declares under a reserved name used to get the built-in meaning.
+test(reserved_function, [forall(member(Name, [minus, power, isoneof, algebraic])),
+                         error(permission_error(declare, function, Name))]) :-
+    format(string(S), "(declare-fun ~w (Int Int) Int) (assert (= (~w 5 3) 7))", [Name, Name]),
+    z3_push_smtlib2(S).
+
+test(reserved_constant, [forall(member(F, ["(= rne 7)", "(forall ((rne Int)) (= (f rne) rne))"])),
+                         error(permission_error(declare, constant, rne))]) :-
+    format(string(S), "(declare-const rne Int) (declare-fun f (Int) Int) (assert ~s)", [F]),
+    z3_push_smtlib2(S).
+
+% The names of built-in functions can still be constants.
+test(constant_named_as_function) :-
+    z3_reset,
+    z3_push_smtlib2("(declare-const power Int) (assert (= power 7))"),
+    assertion(z3_is_implied(power = 7)).
+
 % Sorts inside formulas are not operations, and neither are bound variables.
 test(sorts_and_bound_variables) :-
     z3_reset,
@@ -2501,6 +2550,47 @@ test(model_with_conversion) :-
 
 
 :- begin_tests(enums).
+
+% The names a datatype or enumeration declares used to replace others.
+test(datatype_name_clash, [forall(member(Ds-Name, [[shape-[circle(size:real), square(size:real)]]-size/1,
+                                                   [s1-[c1(f:int)], s2-[c2(f:int)]]-f/1,
+                                                   [s-[c, c]]-c/0,
+                                                   [s-[c, d(is_c:int)]]-is_c/1])),
+                           error(permission_error(declare, function, Name))]) :-
+    z3_reset,
+    z3_declare_datatypes(Ds).
+
+test(enum_values_of_another, [error(permission_error(declare, constant, orange))]) :-
+    z3_reset,
+    z3_declare_enum(color, [red, orange]),
+    z3_declare_enum(fruit, [orange, apple]).
+
+test(enum_value_twice, [error(permission_error(declare, constant, red))]) :-
+    z3_reset,
+    z3_declare_enum(color, [red, red]).
+
+test(enum_value_in_use, [error(permission_error(declare, constant, red))]) :-
+    z3_reset,
+    z3_push(red:int = 1),
+    z3_declare_enum(color, [red]).
+
+% The refused enumeration leaves nothing behind.
+test(enum_after_clash) :-
+    z3_reset,
+    z3_declare_enum(color, [red, orange]),
+    catch(z3_declare_enum(fruit, [apple, orange]), error(permission_error(_, _, _), _), true),
+    z3_declare_enum(fruit, [apple, pear]),
+    z3_push(x:color = orange and y:fruit <> pear),
+    assertion(z3_is_implied(y = apple)).
+
+% The names of formulas undone by backtracking are free.
+test(names_of_undone_formulas) :-
+    z3_reset,
+    \+ (z3_push(red:int = 1 and nil:int = 2), fail),
+    z3_declare_enum(color, [red, green]),
+    z3_declare_datatype(list, [nil, cons(head:int, tail:list)]),
+    z3_push(x:color <> green),
+    assertion(z3_is_implied(x = red)).
 
 test(enums_basic, [setup(reset_globals), cleanup(free_globals),
                    true(Z == [x=banana])

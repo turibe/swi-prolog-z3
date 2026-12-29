@@ -7,6 +7,7 @@
               typecheck_formula_list/3, % convenience
               typecheck_to_list/3, % convenience
               mappable_symbol/1, % true if arg is not a pre-declared atom or function symbol
+              reserved_function/1,  % ?Name: a function name with a built-in meaning, macros and special forms included
               parameters/2,      % +Term, -Positions: the arguments that are not terms, such as sorts
               builtin_constant/1, % builtin_constant(?Name): true, false, the rounding modes, re_all and so on
               algebraic_value/1, % true for an algebraic(Approx, root(Coefficients, Index)) number
@@ -329,6 +330,12 @@ compound_mappable(X, N) :- compound(X),
 %! mappable_symbol(+Atom)
 %  True iff the type for Atom should be inferred, that is, it is not a pre-declared constant or function.
 mappable_symbol(X) :- must_be(atom,X), \+ declared(X). %% note that declared applies to true and false
+
+%! reserved_function(+Name) is semidet.
+%  True if a term with the functor Name, and arguments, has a built-in meaning in formulas, so that Name cannot
+%  be the name of a function. (Unlike the names in builtin_constant/1, it can still name a constant.)
+reserved_function(Name) :- \+ mappable_symbol(Name), !.
+reserved_function(Name) :- memberchk(Name, [:, algebraic, bv_numeral, mk_numeral, mk_unsigned_int64]).
 
 check_length(all(_), _) :- !, true.
 check_length(allthen(_,_), _) :- !, true.

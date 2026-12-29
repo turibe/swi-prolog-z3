@@ -351,6 +351,7 @@ z3_declare_enum(+enum_name, +values_list)
 ```
 For example, `z3_declare_enum(fruit, [apple, banana, pear])`.
 Declaring one again with the same values does nothing; with other values, it raises a `permission_error`.
+So does a value that is already a constant, or a value of another enumeration.
 The associated declarations can be listed with `z3_enum_declarations`.
 In the stateful REPL, use `declare_enum(fruit, [apple, banana, pear])` instead.
 To clear them, we must reset the entire Z3 context,
