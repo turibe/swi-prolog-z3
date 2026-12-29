@@ -4,7 +4,7 @@ Findings of a code review of `main` at commit `6b1f9ef` (2026-12-28). Line numbe
 review read the code without running it, so an open finding is **unconfirmed** unless it says otherwise:
 reproduce it before fixing it. When one is fixed, tick its box and say where.
 
-Fixed: 6 of 22.
+Fixed: 7 of 23. (Item 23 was found while fixing item 2.)
 
 ## Crashes and hangs
 
@@ -12,14 +12,13 @@ Fixed: 6 of 22.
   - Z3 keeps the name of a rejected datatype, and `Z3_mk_enumeration_sort` then returns NULL; the code went on
     with uninitialized pointers.
   - Example: `z3_declare_datatype(stream, [scons(sh:int, st:stream)])`, then `z3_declare_enum(stream, [a, b])`.
-- [ ] **2. Names outside Latin-1 crash, or are confused with each other** (`z3_swi_foreign.c:4949`).
+- [x] **2. Names outside Latin-1 crash, or are confused with each other** (`z3_swi_foreign.c:4949`). Fixed on
+  branch `unicode-names`: names are UTF-8 in both directions.
   - `PL_atom_nchars` returns NULL for them, which reaches `strcmp`; `PL_get_atom_chars` gives raw wide
     characters, cut short when read as a C string.
   - Examples: `z3_push('λ'(a:int) = 1)` crashes; `z3_push('λx':int = 1 and 'λy':int = 2)` is inconsistent.
-  - Fix: read names as UTF-8 (`REP_UTF8`) everywhere, and make atoms from Z3 names as UTF-8 too; or reject
-    such names with an error.
-- [x] **3. Fractional model values read back as integer division** (`z3_swi_foreign.c:2634`). Fixed on branch
-  `fractional-model-values`: they are now Prolog rationals.
+- [x] **3. Fractional model values read back as integer division** (`z3_swi_foreign.c:2634`). Fixed in PR #72:
+  they are now Prolog rationals.
   - 1/3 is returned as the term `1/3`, which means `1 div 3`, that is 0, when given back to Z3. `z3_label/1`
     can then loop forever.
   - Example: `z3_push(3 * X:real = 1), z3_label([X])`.
@@ -55,6 +54,11 @@ Fixed: 6 of 22.
     do the same for enum values.
 - [x] **10. An unbound value in a floating-point constant is taken as NaN** (`type_inference.pl:315`). Fixed in
   PR #69.
+
+- [ ] **23. Function names with a null character are cut short** (`atom_utf8` in `z3_swi_foreign.c`).
+  - Confirmed: `z3_push('f\0\b'(1) = 1 and 'f\0\c'(1) = 2)` is inconsistent, since both functions become `f`.
+    Unlikely in practice. Constants with such names are rejected.
+  - Fix: have `atom_utf8` fail for them, and its callers check for that.
 
 ## Valid input rejected, or the wrong error
 

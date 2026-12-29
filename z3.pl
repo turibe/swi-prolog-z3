@@ -2148,6 +2148,59 @@ test(variables_of_earlier_session) :-
 
 :- end_tests(z3pl_smtlib2).
 
+% Names go to Z3, and come back, as UTF-8. Those with characters outside Latin-1 used to crash, or to be cut
+% short, so that different names were taken for the same one.
+:- begin_tests(z3pl_unicode_names, [setup(reset_globals), cleanup(free_globals)]).
+
+test(different_names) :-
+    z3_reset,
+    z3_push('λx':int = 1 and 'λy':int = 2 and 'é':int = 3 and '😀':int = 4),
+    z3_model(M),
+    msort(M.constants, Cs),
+    msort(['λx' = 1, 'λy' = 2, 'é' = 3, '😀' = 4], Expected),
+    assertion(Cs == Expected).
+
+test(functions) :-
+    z3_reset,
+    z3_push('λ'(1) = 2 and 'μ'(1) = 3),
+    z3_eval('λ'(1) + 'μ'(1), V),
+    assertion(V == 5),
+    z3_model(M),
+    assertion(memberchk(('λ'/1 = else) = _, M.functions)).
+
+test(enum) :-
+    z3_reset,
+    z3_declare_enum('χρώμα', ['κόκκινο', 'μπλε']),
+    z3_push(x:'χρώμα' <> 'μπλε'),
+    z3_eval(x, V),
+    assertion(V == 'κόκκινο').
+
+test(datatype) :-
+    z3_reset,
+    z3_declare_datatype('木', ['葉', '枝'('左':int, '右':'木')]),
+    z3_push(t:'木' = '枝'(1, '葉')),
+    assertion(z3_is_implied('左'(t) = 1 and 'is_枝'(t))),
+    z3_eval(t, V),
+    assertion(V == '枝'(1, '葉')),
+    z3_datatypes(Ds),
+    assertion(Ds == [datatype('木', ['葉', '枝'('左':int, '右':'木')])]).
+
+test(uninterpreted_sort) :-
+    z3_reset,
+    z3_push(a:'Ω' <> b:'Ω'),
+    z3_declarations(Ds),
+    assertion(memberchk((a/0):'Ω', Ds)).
+
+test(smtlib2_round_trip) :-
+    z3_reset,
+    z3_push('ξ':int = 1 and forall(['ξ':int], 'ф'('ξ') = 'ξ')),
+    z3_smtlib2(S),
+    z3_reset,
+    z3_push_smtlib2(S),
+    assertion(z3_is_implied('ф'(3) = 3 and 'ξ' = 1)).
+
+:- end_tests(z3pl_unicode_names).
+
 :- begin_tests(z3pl_datatypes, [setup(reset_globals), cleanup(free_globals)]).
 
 test(list) :-
