@@ -60,6 +60,9 @@
   raise a `permission_error`. They used to become the built-in sort. The C code has changed: run `make`.
 - **Fixed**: `z3_declare_enum/2` could crash if a datatype of the same name had been rejected. It now raises a
   `permission_error`. The C code has changed: run `make`.
+- **More names are refused for constructors and fields**: `z3_declare_datatype/2` raises a `permission_error` for
+  `algebraic`, `bv_numeral`, `mk_numeral` and `mk_unsigned_int64`, as for other built-in names. It used to accept
+  them, but a formula could not then use a constructor such as `algebraic(1, 2)`.
 
 ## 0.9.0 (2026-12-27)
 
