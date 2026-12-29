@@ -4,7 +4,7 @@ Findings of a code review of `main` at commit `6b1f9ef` (2026-12-28). Line numbe
 review read the code without running it, so an open finding is **unconfirmed** unless it says otherwise:
 reproduce it before fixing it. When one is fixed, tick its box and say where.
 
-Fixed: 5 of 22.
+Fixed: 6 of 22.
 
 ## Crashes and hangs
 
@@ -18,12 +18,11 @@ Fixed: 5 of 22.
   - Examples: `z3_push('λ'(a:int) = 1)` crashes; `z3_push('λx':int = 1 and 'λy':int = 2)` is inconsistent.
   - Fix: read names as UTF-8 (`REP_UTF8`) everywhere, and make atoms from Z3 names as UTF-8 too; or reject
     such names with an error.
-- [ ] **3. Fractional model values read back as integer division** (`z3_swi_foreign.c:2634`).
+- [x] **3. Fractional model values read back as integer division** (`z3_swi_foreign.c:2634`). Fixed on branch
+  `fractional-model-values`: they are now Prolog rationals.
   - 1/3 is returned as the term `1/3`, which means `1 div 3`, that is 0, when given back to Z3. `z3_label/1`
     can then loop forever.
   - Example: `z3_push(3 * X:real = 1), z3_label([X])`.
-  - Fix: return a Prolog rational (`1r3`), as `exact_number_term` does, or convert such values to real division
-    before `z3_label/1` pushes them.
 - [ ] **4. A time limit or Ctrl-C can be lost** (`z3_swi_foreign.c:682`).
   - `interruptible_run` calls `Z3_interrupt` once. Z3 clears its cancel flag when a check starts, so an
     interrupt sent before the helper thread has entered the check has no effect.
@@ -41,7 +40,7 @@ Fixed: 5 of 22.
 - [x] **7. Constants made for variables clash with the user's** (`z3_utils.pl:65`). Fixed in PR #70.
   - Example: `z3_push(v_0:int = 1 and X:int = 2)` failed in a new session.
 - [x] **8. A variable can be bound to a value of the wrong sort** (`z3.pl:287`, and `z3.pl:279` for two
-  variables). Fixed on branch `unify-type-errors`.
+  variables). Fixed in PR #71.
   - `attr_unify_hook/2` only rejected `l_false`, so after `l_type_error`, where nothing is pushed, the
     unification succeeded and the constraints were lost.
   - Example: `z3_push(X:int > 3), X = "abc"` succeeded.

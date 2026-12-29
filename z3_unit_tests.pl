@@ -107,7 +107,7 @@ test(uninterpreted_model) :-
 test(reals) :-
     z3_push(a:real > 1), z3_push(a = b), z3_push(a= 3.1), z3_model(M),
     assertion(
-        M.constants == [a=31/10, b=31/10] ).
+        M.constants == [a=31r10, b=31r10] ).
 
 :- use_module(quickexplain).
 

@@ -1285,7 +1285,7 @@ test(bool_plus) :-
 
 test(bool_times) :-
     z3_push((a:real) * (b:bool) = 0.0), z3_push(a = 3.2), z3_model(M),
-    assertion(M.constants == [a=16/5, b=false]).
+    assertion(M.constants == [a=16r5, b=false]).
 
 test(more_arith) :-
     z3_push(a:bool + b:real = 1.0), z3_model(M1), z3_push(b < 1), z3_model(M2),
@@ -1453,7 +1453,7 @@ test(large_mult) :-
 test(rationals_test) :-
     z3_push(x = 3r5),
     z3_model_assocs(M),
-    get_assoc(x, M.constants, 3/5).
+    get_assoc(x, M.constants, 3r5).
 
 % An irrational model value, algebraic(Approx, root(Coefficients, Index)), can be pushed back.
 test(algebraic_round_trip) :-
@@ -2067,7 +2067,7 @@ test(round_trip) :-
     z3_push_smtlib2(S),
     z3_model(M),
     assertion(memberchk(x = 3, M.constants)),
-    assertion(memberchk(r = 3/2, M.constants)),
+    assertion(memberchk(r = 3r2, M.constants)),
     assertion(memberchk(s = "ab", M.constants)),
     assertion(memberchk(q = fp_value(2.0, float16), M.constants)).
 
@@ -2257,6 +2257,34 @@ test(irrational) :-
     z3_push(Q:real * Q = 2.0 and Q > 0.0),
     z3_label([Q]),
     assertion(Q = algebraic(_, root([-2, 0, 1], 2))).
+
+% Fractions used to be given as N/D, which means integer division in a formula: no value ever satisfied
+% the formulas, and z3_label/1 went on forever.
+test(fractions, [forall(member(N-Value, [1-1r3, -1-(-1r3), 7-7r3]))]) :-
+    z3_reset,
+    z3_push(3 * X:real = N),
+    findall(X, call_with_time_limit(10, z3_label([X])), Xs),
+    assertion(Xs == [Value]).
+
+test(big_fraction) :-
+    z3_reset,
+    z3_push(X:real * 3000000000000000000000000000001 = 1),
+    findall(X, call_with_time_limit(10, z3_label([X])), Xs),
+    assertion(Xs == [1r3000000000000000000000000000001]).
+
+test(fraction_in_datatype) :-
+    z3_reset,
+    z3_declare_datatype(box, [box(content:real)]),
+    z3_push(B:box = box(1r3)),
+    findall(B, z3_label([B]), Bs),
+    assertion(Bs == [box(1r3)]).
+
+% The value of a constant can be used in formulas again.
+test(fraction_from_model) :-
+    z3_reset,
+    z3_push(3 * x:real = 1),
+    z3_eval(x, V),
+    assertion(z3_is_implied(x = V)).
 
 test(strings) :-
     z3_reset,

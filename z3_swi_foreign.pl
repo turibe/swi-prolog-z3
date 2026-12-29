@@ -314,7 +314,7 @@ z3_model_assocs(H, Model) :-
 %  Functions is a list of `f(Args) = Value` for each point the model gives, and `(f/N = else) = Value`
 %  for the other arguments; when that Value depends on the arguments, it is `lambda(Vars, Body)`,
 %  with the arguments named as Z3 prints them: `lambda(['x!0':int], 'x!0' + 1)`. Values are numbers,
-%  N/D for rationals, `true` and `false`, strings, enumeration values, `algebraic(Approx, Root)`
+%  rationals such as `1r3` for fractions, `true` and `false`, strings, enumeration values, `algebraic(Approx, Root)`
 %  for irrational numbers, `fp_value(V, Sort)` for floating point, rounding modes such as `rne`,
 %  and `store(...)` over `const_array(IndexSort, V)` for arrays. These can be given to Z3 again, with
 %  the same meaning. Values of an uninterpreted sort are atoms such as `'foo!val!0'`, which name
@@ -542,7 +542,7 @@ test(roundtrips1, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))] ) :-
     term_to_z3_ast(H, 123, A1), z3_ast_to_term(H, A1, T1),
     assertion(T1 == 123),
     term_to_z3_ast(H, 1.4, A2), z3_ast_to_term(H, A2, T2),
-    assertion(T2 == 7 / 5).
+    assertion(T2 == 7r5).
 
 test(roundtrips2, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))] ) :-
     z3_declare_function(H, f(int,int,bool), int),
@@ -798,7 +798,7 @@ test(null_subterms, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H)),
 
 test(prolog_rational, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))] ) :-
     z3_simplify(H, 1r3, T),
-    assertion(T == 1/3).
+    assertion(T == 1r3).
 
 % Paths through compound_to_ast that used to leak the subterms array.
 % (These check the results; the leak itself is not observable from Prolog.)
@@ -1777,7 +1777,7 @@ test(extensionality) :-
           select(b:array(int, int), 1) = 1).
 
 array_sort_model([select(p:array(int, bool), 0), not(select(p:array(int, bool), 1))], p, store(const_array(int, false), 0, true)).
-array_sort_model([(r:array(int, real)) = const_array(int, 1.5)], r, const_array(int, 3/2)).
+array_sort_model([(r:array(int, real)) = const_array(int, 1.5)], r, const_array(int, 3r2)).
 array_sort_model([select(s:array(int, string), 0) = "zero"], s, const_array(int, "zero")).
 array_sort_model([select(v:array(bv(4), bv(4)), int2bv(4, 1)) = int2bv(4, 9)], v, const_array(bv(4), 9)).
 array_sort_model([select(select(g:array(int, array(int, int)), 1), 2) = 3], g, const_array(int, const_array(int, 3))).
@@ -1921,8 +1921,8 @@ division_value(Formula, Value) :-
                          memberchk(v = Value, M.constants) ),
                        z3_free_handle(H)).
 
-test(real_division, [forall(member(F-V, [x / 2.0 - 3/2, 3 / 2.0 - 3/2, x / r - 3/2, div(x, 2.0) - 3/2,
-                                          r / x - 2/3, 1.5 / x - 1/2]))]) :-
+test(real_division, [forall(member(F-V, [x / 2.0 - 3r2, 3 / 2.0 - 3r2, x / r - 3r2, div(x, 2.0) - 3r2,
+                                          r / x - 2r3, 1.5 / x - 1r2]))]) :-
     division_value(F, Value),
     assertion(Value == V).
 
