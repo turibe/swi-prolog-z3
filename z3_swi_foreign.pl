@@ -894,6 +894,31 @@ test(enum_redeclare_datatype, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H
     z3_declare_datatypes(H, [l-[nil, cons(head:int, tail:l)]]),
     z3_declare_enum(H, l, [nil, cons]).
 
+% Z3 keeps the name of a datatype it could not make, and then refuses the enum, which used to crash.
+test(enum_after_failed_datatype, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H)),
+                                  throws(error(permission_error(declare, datatype, stream), _))] ) :-
+    \+ z3_declare_datatypes(H, [stream-[scons(sh:int, st:stream)]]),
+    z3_declare_enum(H, stream, [a, b]).
+
+% The handle is still usable after that error.
+test(enum_after_refused_enum, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H))] ) :-
+    \+ z3_declare_datatypes(H, [stream-[scons(sh:int, st:stream)]]),
+    catch(z3_declare_enum(H, stream, [a, b]), error(permission_error(_, _, _), _), true),
+    z3_declare_enum(H, other, [a, b]),
+    z3_enum_declarations(H, Ds),
+    msort(Ds, Sorted),
+    assertion(Sorted == [(a/0):other, (b/0):other]).
+
+% An implication from the solver can be asserted again.
+test(implication_assertions, [setup((z3_new_handle(H), z3_new_handle(H2))),
+                              cleanup((z3_free_handle(H), z3_free_handle(H2)))] ) :-
+    z3_assert(H, (p:bool -> q:bool)),
+    z3_solver_assertions(H, [F]),
+    assertion(F == implies(p, q)),
+    z3_assert(H2, p:bool and q:bool),
+    z3_assert(H2, F),
+    z3_check(H2, l_true).
+
 % bv_numeral used to keep going on a non-boolean element, using uninitialized bits.
 test(bv_numeral_bad_lists, [setup(z3_new_handle(H)), cleanup(z3_free_handle(H)),
                             forall(member(L, [[1, foo], [1|x], []]))] ) :-

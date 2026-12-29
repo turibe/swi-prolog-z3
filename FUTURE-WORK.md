@@ -8,7 +8,7 @@ functions, bit vectors, arithmetic (nonlinear too, with exact irrational values 
 logic and equality, pseudo-Boolean `atleast`/`atmost`, strings and regular expressions, arrays, quantifiers and IEEE floating
 point; unsat cores, explanations and relaxations, optimization, timeouts and interrupts; SMT-LIB2 import
 and export; algebraic datatypes; and Prolog variables in formulas, with `z3_label/1`. Still open:
-items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24 and 28.
+items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24, 28 and 31.
 
 ## Gaps in what is already there
 
@@ -286,6 +286,24 @@ annotations, as long as they agree. This happens easily when Prolog predicates b
 annotating the terms it is given. The cause was `remove_type_annotations/2`, which removed only one of
 them; it also lost the sorts of a quantifier's variables if the quantifier itself was annotated, as in
 `forall([x:int], x * x >= 0):bool`.
+
+## Found while fixing SMT-LIB2 import
+
+### 31. Importing more Z3 operations from SMT-LIB2 (small)
+
+`z3_push_smtlib2/1` and `z3_smtlib2_formulas/2` raise a `domain_error` for a Z3 operation that formulas do not
+have; before, it silently became an uninterpreted function. Some formulas can therefore be exported with
+`z3_smtlib2/1` but not read back, though they have a Prolog form:
+
+- `atmost` and `atleast`: Z3's `at-most` and `at-least`, with the bound as a parameter rather than an argument;
+- `bvmul_no_overflow` (signed and unsigned) and `bvmul_no_underflow`: `bvsmul_noovfl`, `bvumul_noovfl` and
+  `bvsmul_noudfl`;
+- `divides`: exported as `((_ divisible 2) n)`, which Z3's own parser rejects (`unknown constant divisible`, with
+  Z3 5.4.2), so the import fails at parsing.
+
+The first two need cases in the conversion from Z3 terms to Prolog in `z3_swi_foreign.c`, as `int2bv` has. Other
+operations, such as `abs`, `bvcomp`, `repeat` and `str.replace_all`, would first need to be added to formulas.
+The lower-level `z3_parse_smtlib2/4` does not make this check.
 
 ## Releases
 

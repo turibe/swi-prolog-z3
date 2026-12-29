@@ -13,6 +13,15 @@
   sort is now inferred.
 - **Fixed**: an unbound value in a floating-point constant, as in `fp_value(V, float32)`, raises an
   `instantiation_error`. It used to be taken as `nan`, and `V` bound to it.
+- **Fixed**: `=>` in an SMT-LIB2 script is imported as `implies`. It used to become an uninterpreted function, so
+  an inconsistent script could be accepted, and `z3_smtlib2/1` and `z3_push_smtlib2/1` lost implications.
+- **Z3 operations that formulas do not have**, such as `abs` or `bvcomp`, now raise a `domain_error` when an
+  SMT-LIB2 script uses them. They used to become uninterpreted functions too.
+- **Fixed**: the Z3 constants made for Prolog variables are now named `$v_0`, `$v_1`, ..., rather than `v_0`,
+  `v_1`, ..., so they no longer clash with your own constants of those names. They show in models and in
+  `z3_smtlib2/1`.
+- **Fixed**: `z3_declare_enum/2` could crash if a datatype of the same name had been rejected. It now raises a
+  `permission_error`. The C code has changed: run `make`.
 
 ## 0.9.0 (2026-12-27)
 
