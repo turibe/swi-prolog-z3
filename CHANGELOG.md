@@ -20,6 +20,8 @@
 - **Fixed**: the Z3 constants made for Prolog variables are now named `$v_0`, `$v_1`, ..., rather than `v_0`,
   `v_1`, ..., so they no longer clash with your own constants of those names. They show in models and in
   `z3_smtlib2/1`.
+- **Fixed**: unifying a Prolog variable that stands for a Z3 constant with a value or variable of another sort, as
+  in `z3_push(X:int > 3), X = "abc"`, now fails. It used to succeed, and drop the constraints on the variable.
 - **Fixed**: `z3_declare_enum/2` could crash if a datatype of the same name had been rejected. It now raises a
   `permission_error`. The C code has changed: run `make`.
 

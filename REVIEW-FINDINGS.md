@@ -1,0 +1,115 @@
+# Code review findings
+
+Findings of a code review of `main` at commit `6b1f9ef` (2026-12-28). Line numbers refer to that commit. The
+review read the code without running it, so an open finding is **unconfirmed** unless it says otherwise:
+reproduce it before fixing it. When one is fixed, tick its box and say where.
+
+Fixed: 5 of 22.
+
+## Crashes and hangs
+
+- [x] **1. `z3_declare_enum` crashes when Z3 refuses the sort** (`z3_swi_foreign.c:1381`). Fixed in PR #70.
+  - Z3 keeps the name of a rejected datatype, and `Z3_mk_enumeration_sort` then returns NULL; the code went on
+    with uninitialized pointers.
+  - Example: `z3_declare_datatype(stream, [scons(sh:int, st:stream)])`, then `z3_declare_enum(stream, [a, b])`.
+- [ ] **2. Names outside Latin-1 crash, or are confused with each other** (`z3_swi_foreign.c:4949`).
+  - `PL_atom_nchars` returns NULL for them, which reaches `strcmp`; `PL_get_atom_chars` gives raw wide
+    characters, cut short when read as a C string.
+  - Examples: `z3_push('λ'(a:int) = 1)` crashes; `z3_push('λx':int = 1 and 'λy':int = 2)` is inconsistent.
+  - Fix: read names as UTF-8 (`REP_UTF8`) everywhere, and make atoms from Z3 names as UTF-8 too; or reject
+    such names with an error.
+- [ ] **3. Fractional model values read back as integer division** (`z3_swi_foreign.c:2634`).
+  - 1/3 is returned as the term `1/3`, which means `1 div 3`, that is 0, when given back to Z3. `z3_label/1`
+    can then loop forever.
+  - Example: `z3_push(3 * X:real = 1), z3_label([X])`.
+  - Fix: return a Prolog rational (`1r3`), as `exact_number_term` does, or convert such values to real division
+    before `z3_label/1` pushes them.
+- [ ] **4. A time limit or Ctrl-C can be lost** (`z3_swi_foreign.c:682`).
+  - `interruptible_run` calls `Z3_interrupt` once. Z3 clears its cancel flag when a check starts, so an
+    interrupt sent before the helper thread has entered the check has no effect.
+  - Fix: while `raised` is set and the job is not done, call `Z3_interrupt` again on every poll.
+
+## Wrong answers without an error
+
+- [x] **5. `=>` in SMT-LIB2 scripts becomes an uninterpreted function** (`z3_swi_foreign.c:2283`). Fixed in PR #70.
+  - So did other operations that formulas do not have, such as `abs`; importing them is now an error. Item 31
+    of [FUTURE-WORK.md](FUTURE-WORK.md) lists what is left.
+- [ ] **6. SMT-LIB2 functions with reserved names get the built-in meaning** (`z3_swi_foreign.c:2113`).
+  - Example: `z3_push_smtlib2("(declare-fun minus (Int Int) Int) (assert (= (minus 5 3) 7))")` fails, though
+    the script is satisfiable.
+  - Fix: reject reserved names during import, as `z3_declare_datatypes/1` does, or rename them consistently.
+- [x] **7. Constants made for variables clash with the user's** (`z3_utils.pl:65`). Fixed in PR #70.
+  - Example: `z3_push(v_0:int = 1 and X:int = 2)` failed in a new session.
+- [x] **8. A variable can be bound to a value of the wrong sort** (`z3.pl:287`, and `z3.pl:279` for two
+  variables). Fixed on branch `unify-type-errors`.
+  - `attr_unify_hook/2` only rejected `l_false`, so after `l_type_error`, where nothing is pushed, the
+    unification succeeded and the constraints were lost.
+  - Example: `z3_push(X:int > 3), X = "abc"` succeeded.
+- [ ] **9. Datatype and enum names can overwrite each other** (`z3_swi_foreign.c:1601`).
+  - `check_unused` only sees names registered before the call, so two constructors declared together can share
+    a field name, and the accessor works for the last one only. `z3_declare_enum/3` does not check its values
+    at all. (Confirmed in part: `z3_declare_enum(dup, [a, a])` succeeds.)
+  - Examples: `z3_declare_datatype(shape, [circle(size:real), square(size:real)])`, then
+    `z3_is_implied(size(circle(3.0)) = 3.0)` fails; enums `[red, orange]` and `[orange, apple]` turn `orange`
+    into a value of the second.
+  - Fix: also check names against those already seen in the call, and raise the documented `permission_error`;
+    do the same for enum values.
+- [x] **10. An unbound value in a floating-point constant is taken as NaN** (`type_inference.pl:315`). Fixed in
+  PR #69.
+
+## Valid input rejected, or the wrong error
+
+- [ ] **11. Macros and nested quantifiers in a quantifier's body are not expanded** (`z3_utils.pl:226`).
+  - Examples, both `l_type_error`: `z3_push(forall([x:int], exists([y], y > x)), S)` and
+    `z3_push(forall([x:int], implies(isoneof(x, 1, 2), x < 3)), S)`.
+  - Fix: in the quantifier clause of `expand_macros/2`, expand the body with `z3_expand_term/2`.
+- [ ] **12. Whole-number reals inside compound model values cannot be used again** (`z3_swi_foreign.c:2628`).
+  - 2.0 comes back as the integer 2, which type inference rejects inside a datatype term or an array.
+  - Example: with `point(x:real, y:real)` declared, the model value of `p:point = point(1.0, 2.0)` is
+    `point(1, 2)`, and `z3_push(q:point = point(1, 2), S)` gives `l_type_error`.
+  - Fix: keep numerals' sorts inside compound values, or accept an integer literal where a real is expected.
+- [ ] **13. Unifying with a variable that has only other attributes raises an error** (`z3.pl:284`).
+  - `attr_unify_hook/2` calls `add_z3_attribute/2`, which `z3.pl` does not import, and which would make a new
+    name anyway.
+  - Example: `dif(Y, 1), z3_push(X:int > 3), X = Y`.
+  - Fix: `put_attr(Var, z3, Attr)`.
+- [ ] **14. `z3_minimal_core/2` loses sort annotations outside the core** (`z3.pl:484`).
+  - Example: `z3_minimal_core([x:bv(8) = z, bvugt(x, 5), bvult(x, 3)], Core)` raises a `type_error`.
+  - Fix: type and declare all the formulas together before minimizing, as `z3_explain/2` does.
+- [ ] **15. `z3_eval/2` rejects macros and annotated compound terms** (`z3.pl:746`).
+  - `z3_optimize/2` (`z3.pl:429`) does not expand macros in its objectives either.
+  - Examples: after `z3_push(f(a:int):int = 5)`, `z3_eval(f(a:int):int, V)`; `z3_eval(alldifferent(a, b), V)`;
+    `z3_optimize([soft(isoneof(x:int, 1, 2))], M)`.
+  - Fix: apply `z3_expand_term/2` and `remove_type_annotations/2` in `z3_eval_list/3`, and expand the
+    objectives in `optimal_model/3`.
+- [ ] **16. The sort names `integer` and `boolean` do not work** (`type_inference.pl:308`).
+  - The README lists them as aliases, but `z3_push(x:integer > 3, S)` gives `l_type_error`.
+  - Fix: add clauses for them to `canonical_sort/2`.
+- [ ] **17. `z3_push_and_print/2` raises an assertion failure for ill-typed formulas** (`z3.pl:889`).
+  - It asserts that a second check gives the same status, which is not so after `l_type_error`, nor always
+    when Z3 cannot decide.
+  - Example: `z3_push_and_print(x:int = true, R)`.
+  - Fix: return `l_type_error` without checking, and do not assert that the two checks agree.
+
+## Stateful REPL
+
+- [ ] **18. `implied/1` and `consistent/1` fail for new formulas with sort arguments** (`z3_utils.pl:123`).
+  - `ground_version/3` reports sorts such as `int` as symbols; they are never declared, so `undo_push/1` fails
+    to remove them (`stateful_repl.pl:207`).
+  - Example: after `reset`, `implied(select(const_array(int, 0), 3) = 0)`.
+  - Fix: skip the positions listed by `type_inference:parameters/2`, and make `remove_declarations/1` ignore
+    symbols that were never declared.
+- [ ] **19. They also fail when bound variables are not in alphabetical order** (`z3_utils.pl:131`).
+  - `ground_version/3` passes an unsorted list to `ord_subtract/3`.
+  - Example: `implied(forall([y:int, x:int], x + y = y + x))`.
+  - Fix: sort `Bound` first.
+- [ ] **20. An `add/1` that raises an error can leave symbols declared** (`stateful_repl.pl:186`).
+  - Example: `add(a:int = 1 and x = bvadd(y, z))` raises an error, and `add(a:real = 1.5)` then fails.
+  - Fix: declare the symbols under the same cleanup as the push.
+- [ ] **21. Saving and reloading loses the link between formulas that share a variable** (`stateful_repl.pl:430`).
+  - Example: `add(X:int > 3), add(X < p:int), save_formulas(File), reset, add_formulas(File)`: `implied(p > 4)`
+    holds before, and not after.
+  - Fix: replace attributed variables by their Z3 constants before writing.
+- [ ] **22. `explain/2` can return a core with duplicates** (`stateful_repl.pl:411`).
+  - Example: `add(x:int > 3), explain([x < 2, x < 2], Core)` gives both copies.
+  - Fix: match each formula of the core to one position only.
