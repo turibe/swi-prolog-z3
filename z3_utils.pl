@@ -145,7 +145,8 @@ ground_version(X, X, S) :- compound(X), X = fp_value(_, _), !, ord_empty(S).   %
 % A quantifier's bound variables are not symbols to declare; its body's other symbols are.
 ground_version(Q, G, Result) :- quantifier(Q, Vars, Body), !,
                                 ground_version(Body, GBody, BodySymbols),
-                                findall(Name/0, (member(V, Vars), (V = Name:_ -> true ; V = Name)), Bound),
+                                findall(Name/0, (member(V, Vars), (V = Name:_ -> true ; V = Name)), Bound0),
+                                sort(Bound0, Bound),    % the variables can be in any order
                                 ord_subtract(BodySymbols, Bound, Result),
                                 Q =.. [F, _, _],
                                 G =.. [F, Vars, GBody].

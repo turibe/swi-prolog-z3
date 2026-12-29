@@ -408,8 +408,13 @@ via_z3pl_goal(Goal, Template, Result) :-
 
 % The positions in Formulas of the elements of Subset, a sublist of Formulas.
 positions(Subset, Formulas, Positions) :-
-    findall(I, ( nth1(I, Formulas, F), member(S, Subset), S == F ), Positions0),
+    findall(I-F, nth1(I, Formulas, F), Numbered),
+    foldl(take_position, Subset, Positions0, Numbered, _),
     sort(Positions0, Positions).
+
+% Each formula of the subset takes one position only, as Formulas can have the same formula twice.
+take_position(S, I, Numbered0, Numbered) :-
+    select(I-F, Numbered0, Numbered), S == F, !.
 
 include_positions([], _, _, []).
 include_positions([F|Fs], I, Positions, Subset) :-
@@ -659,6 +664,24 @@ test(explain_caller_terms) :-
     Fs = [x < 9, x < 2, x < 1],
     explain(Fs, [C]),
     assertion(memberchk(C, [x < 2, x < 1])).
+
+test(explain_duplicates) :-
+    reset,
+    add(x:int > 3),
+    explain([x < 2, y:int > 1, x < 2], Core),
+    assertion(Core == [x < 2]).
+
+test(relax_duplicates) :-
+    reset,
+    add(x:int > 3),
+    relax([x > 5, x < 2, x > 5], Kept),
+    assertion(Kept == [x > 5, x > 5]).
+
+% The bound variables used to have to be in alphabetical order.
+test(quantifier_variable_order) :-
+    reset,
+    assertion(implied(forall([y:int, x:int], x + y = y + x))),
+    assertion(consistent(forall([y:int, x:int], x + y = y + x))).
 
 test(relax) :-
     reset,

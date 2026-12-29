@@ -33,6 +33,12 @@
   declaring a datatype whose constructors share a field name, or an enumeration with a value that is already the
   name of a constant or of another enumeration's value: the last one declared used to replace the others.
 - **Fixed**: `z3_declare_datatype/2` could refuse a name that only formulas undone by backtracking had used.
+- **Fixed**: the sort names `integer` and `boolean` work as `int` and `bool`, as the README says.
+- **Fixed**: a variable that stands for a Z3 constant can be unified with one that has only other attributes, as
+  from `dif/2` or `freeze/2`.
+- **Fixed**: `z3_push_and_print/2` gives `l_type_error` for an ill-typed formula, rather than an assertion error.
+- **Fixed**, in the stateful REPL: `implied/1` and `consistent/1` failed for a quantifier whose variables are not
+  in alphabetical order, and `explain/2` could give the same formula twice.
 - **Fixed**: `z3_declare_enum/2` could crash if a datatype of the same name had been rejected. It now raises a
   `permission_error`. The C code has changed: run `make`.
 

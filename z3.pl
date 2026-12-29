@@ -298,7 +298,7 @@ attr_unify_hook(Attr, Var) :- get_attr(Var, z3, Other), !,
                               debug(z3(unify), "Unifying two Z3 variables, ~w and ~w", [Attr, Other]),
                               z3_push(==(Attr, Other)).
 attr_unify_hook(Attr, Var) :- var(Var), !,
-                              add_z3_attribute(Var, Attr).
+                              put_attr(Var, z3, Attr).    % Var has attributes, but of other modules
 attr_unify_hook(Attr, Formula) :-
     %% report(informational, status("Hook got", Attr, Formula)),
     z3_push(==(Attr, Formula)).
@@ -947,9 +947,14 @@ check_known(Name, _, Ds) :-
     datatype_function_name(C, Name), !.
 check_known(Name, Arity, _) :- domain_error(supported_smtlib2_operation, Name/Arity).
 
-%! z3_push_and_print(+Formula, -Status)
-%  Pushes the formula, and prints a model.
-z3_push_and_print(F,R) :- z3_push(F,R), z3_check_and_print(R1), assertion(R == R1).
+%! z3_push_and_print(+Formula, ?Status)
+%  Pushes the formula, as z3_push/2 does, and prints a model if there is one. Prints nothing if Status is
+%  `l_type_error`, since Formula is then not pushed.
+z3_push_and_print(F,R) :- z3_push(F,R),
+                          (   R == l_type_error
+                          ->  true
+                          ;   z3_check_and_print(_)   % a second check, which can differ if Z3 cannot decide
+                          ).
 
 %! z3_push_and_print(+Formula)
 %  Pushes the formula, and prints a model. Fails if status is not `l_true` (sat).
@@ -1306,6 +1311,37 @@ test(unify_after_wrong_sort) :-
     assertion(\+ X = "abc"),
     assertion(\+ X = 2),
     X = 7.
+
+% A variable with attributes of other modules only takes on the Z3 constant, and keeps them.
+test(unify_with_other_attributes) :-
+    z3_reset,
+    dif(Y, 7),
+    z3_push(X:int > 3),
+    X = Y,
+    assertion(\+ X = 2),
+    assertion(\+ X = 7),
+    Y = 5.
+
+test(unify_with_frozen, [true(Woken == yes)]) :-
+    z3_reset,
+    freeze(Y, Woken = yes),
+    z3_push(X:int > 3),
+    X = Y,
+    X = 5.
+
+% The README's other names for int and bool.
+test(sort_aliases) :-
+    z3_reset,
+    z3_push(x:integer > 3 and p:boolean),
+    z3_push(x:int < 5 and (p:bool)),
+    z3_push(a:array(integer, boolean) = const_array(int, true)),
+    z3_push(forall([n:integer], n * n >= 0)),
+    assertion(z3_is_implied(x = 4)).
+
+% (Only this case is tested: the others print to C's standard output, in the middle of the test results.)
+test(push_and_print_type_error, [true(R == l_type_error)]) :-
+    z3_reset,
+    z3_push_and_print(x:int = true, R).
 
 :- end_tests(attribute).
 
