@@ -12,10 +12,11 @@
               valid_status_list/1,
               z3_declare/3,
               z3_declare_types_for_symbols/3,
+              has_type/2,   % has_type(+Map, ?Symbol): Symbol, F/N, is in the typechecking map Map
               z3_enum_declarations_assoc/2,
               z3_datatype_declarations_assoc/2,
               add_datatype_declarations/3,
-              check_enum_values/1,
+              check_constant_names/1,
               z3_expand_term/2                 % +formula, -formula   Transforms terms before giving them to the C API
           ]).
 
@@ -89,7 +90,12 @@ add_z3_attribute(V, Attr) :- must_be(var, V),
 %! z3_declare_types_for_symbols(+Handle, +List, +Map)
 %  goes through the List of symbols, looks them up in Map, and declares them in Z3, using z3_declare/3:
 z3_declare_types_for_symbols(H, L, M) :-
-    maplist({H,M}/[X]>>(get_assoc(X, M, Def) -> z3_declare(H, X, Def) ; true), L).
+    maplist(z3_declare_type_for_symbol(H, M), L).
+
+% These are predicates, not lambdas, since a lambda would copy the whole map for each symbol.
+z3_declare_type_for_symbol(H, M, X) :- (get_assoc(X, M, Def) -> z3_declare(H, X, Def) ; true).
+
+has_type(Map, Symbol) :- get_assoc(Symbol, Map, _).
 
 %! z3_declare(+Handle, +G)
 %  If G is F:T, calls z3_declare(Handle, F, T). "F:T" is used to require the type of F to be T.
@@ -159,10 +165,8 @@ ground_version(C, XG:T, Result) :- compound(C), C = X:T, !,
 ground_version(X, G, Result) :- compound(X),
                                 functor(X, F, Arity),
                                 X =.. [F|Rest],
-                                (   parameters(X, Parameters)
-                                ->  ground_arguments(Rest, 1, Parameters, Grest, R)
-                                ;   ground_list(Rest, Grest, R)
-                                ),
+                                (parameters(X, Parameters) -> true ; Parameters = []),
+                                ground_arguments(Rest, 1, Parameters, Grest, R),
                                 G =.. [F|Grest],
                                 (mappable_symbol(F) ->
                                     ord_add_element(R, F/Arity, Result)
@@ -176,15 +180,18 @@ ground_version([], [], []).
 
 remove_type_annotations(X, _) :- var(X), !, instantiation_error(X).   % it would match X:_T below, forever
 remove_type_annotations(X, X) :- atomic(X), !.
-% A quantifier keeps its bound variables' sorts, which the C code needs; a sort still unknown after
-% type inference is uninterpreted.
-remove_type_annotations(Q, Q1) :- quantifier(Q, Vars, Body), !,
-                                  maplist([N:S, N:S]>>ground_sort(S), Vars, Vars1),
-                                  remove_type_annotations(Body, Body1),
-                                  Q =.. [F, _, _],
-                                  Q1 =.. [F, Vars1, Body1].
+remove_type_annotations(Q, Q1) :- quantifier(Q, _, _), !, map_quantifier_body(remove_type_annotations, Q, Q1).
 remove_type_annotations(X:_T, X1) :- !, remove_type_annotations(X, X1).   % X can be annotated too: (a:int):int
 remove_type_annotations(F, F1) :- compound(F), !, mapargs(remove_type_annotations, F, F1).
+
+% Applies Goal to the body of the quantifier Q. A quantifier keeps its bound variables' sorts, which the C code needs;
+% a sort still unknown after type inference is uninterpreted.
+map_quantifier_body(Goal, Q, Q1) :-
+    quantifier(Q, Vars, Body),
+    maplist([N:S, N:S]>>ground_sort(S), Vars, Vars1),
+    call(Goal, Body, Body1),
+    Q =.. [F, _, _],
+    Q1 =.. [F, Vars1, Body1].
 
 %! remove_compound_annotations(+Term, -TermOut)
 %  Like remove_type_annotations/2, but keeps the annotations of atoms, as in x:int, which the C code accepts: they
@@ -196,15 +203,11 @@ remove_compound_annotations(X:T, Y) :- !,
                                   ->  Y = X1:T
                                   ;   Y = X1
                                   ).
-remove_compound_annotations(Q, Q1) :- quantifier(Q, Vars, Body), !,
-                                  maplist([N:S, N:S]>>ground_sort(S), Vars, Vars1),
-                                  remove_compound_annotations(Body, Body1),
-                                  Q =.. [F, _, _],
-                                  Q1 =.. [F, Vars1, Body1].
+remove_compound_annotations(Q, Q1) :- quantifier(Q, _, _), !, map_quantifier_body(remove_compound_annotations, Q, Q1).
 remove_compound_annotations(X, Y) :- mapargs(remove_compound_annotations, X, Y).
 
-% Like ground_list/3, but the arguments at the positions in Parameters, such as sorts, are not terms: the names
-% in them are not symbols to declare.
+% ground_version/3 for a list of arguments, the first at position I. Those at the positions in Parameters, such as
+% sorts, are not terms: the names in them are not symbols to declare.
 ground_arguments([], _, _, [], S) :- ord_empty(S).
 ground_arguments([A|As], I, Parameters, [G|Gs], Result) :-
     (   memberchk(I, Parameters), ground(A)
@@ -214,9 +217,6 @@ ground_arguments([A|As], I, Parameters, [G|Gs], Result) :-
     I1 is I + 1,
     ground_arguments(As, I1, Parameters, Gs, Rest),
     ord_union(S, Rest, Result).
-
-ground_list([], [], S) :- ord_empty(S).
-ground_list([F|Rest], [FG|Grest], Result) :- ground_version(F, FG, GFG), ground_list(Rest, Grest, Arest), ord_union(GFG, Arest, Result).
 
 %! valid_status_list(-List)
 %  List of valid handle/solver check status (`[l_true, l_false, l_undef, l_type_error]`).
@@ -259,11 +259,11 @@ add_datatype_declarations(H, Map0, Map) :-
     z3_datatype_declarations(H, Ds),
     foldl([Key:Type, M0, M]>>put_assoc(Key, M0, Type, M), Ds, Map0, Map).
 
-%! check_enum_values(+Values) is det.
-%  Raises a `permission_error` if one of Values, for a new enumeration sort, is a built-in constant such as
-%  `true`.
-check_enum_values(Values) :-
-    (   is_list(Values), member(V, Values), atom(V), builtin_constant(V)
+%! check_constant_names(+Names) is det.
+%  Raises a `permission_error` if one of Names, for new constants or enumeration values, is a built-in constant
+%  such as `true`.
+check_constant_names(Names) :-
+    (   is_list(Names), member(V, Names), atom(V), builtin_constant(V)
     ->  permission_error(declare, constant, V)
     ;   true
     ).
@@ -275,25 +275,26 @@ z3_enum_declarations_assoc(H, M) :-
     z3_enum_declarations(H, L),
     add_enums(L, t, M).                                   
 
-% mapsubterms/3 does not look inside the terms that this rewrites, so each clause expands the subterms itself.
+% mapsubterms/3 does not look inside the terms that this rewrites, so this does.
+expand_macros(T, R) :- expand_macro(T, T1),
+                       mapargs(z3_expand_term, T1, R).
+
+% expand_macro(+Term, -Term1): expands Term itself, but not its subterms. Fails if there is nothing to expand.
 % Gives each unannotated bound variable of a quantifier an unknown sort, x:_, for type inference to fill in.
-expand_macros(Q, R) :- quantifier(Q, Vars, Body), !,
+expand_macro(Q, R) :- quantifier(Q, Vars, Body), !,
                        maplist([V, V1]>>(V = _:_ -> V1 = V ; V1 = V:_), Vars, Vars1),
                        Q =.. [F, _, _],
-                       z3_expand_term(Body, Body1),
-                       R =.. [F, Vars1, Body1].
-expand_macros(F, R) :- functor(F, isoneof, _N), !,
-                       F =.. [isoneof | Args],
-                       maplist(z3_expand_term, Args, [X | Rest]),
+                       R =.. [F, Vars1, Body].
+expand_macro(F, R) :- functor(F, isoneof, _N), !,
+                       F =.. [isoneof, X | Rest],
                        maplist({X}/[V,X=V]>>true, Rest, L),
                        R =.. [or | L].
-expand_macros(F, R) :- functor(F, alldifferent, _N), !,
-                       F =.. [alldifferent | Args],
-                       maplist(z3_expand_term, Args, Rest),
+expand_macro(F, R) :- functor(F, alldifferent, _N), !,
+                       F =.. [alldifferent | Rest],
                        R =.. [distinct | Rest].
 %% The Prolog C interface does not have a way to deconstruct rationals.
 %% One solution is to do it here. Another is to call Prolog from the C code, see z3_swi_foreign.c
-% expand_macros(F, R) :- \+ integer(F),
+% expand_macro(F, R) :- \+ integer(F),
 %                       rational(F, A, B), !,
 %                       R = mk_rational(A,B).
 

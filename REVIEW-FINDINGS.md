@@ -4,7 +4,7 @@ Findings of a code review of `main` at commit `6b1f9ef` (2026-12-28). Line numbe
 review read the code without running it, so an open finding is **unconfirmed** unless it says otherwise:
 reproduce it before fixing it. When one is fixed, tick its box and say where.
 
-Fixed: 21 of 24. (Items 23 and 24 were found while fixing others.)
+Fixed: 24 of 24. (Items 23 and 24 were found while fixing others.)
 
 ## Crashes and hangs
 
@@ -22,10 +22,12 @@ Fixed: 21 of 24. (Items 23 and 24 were found while fixing others.)
   - 1/3 is returned as the term `1/3`, which means `1 div 3`, that is 0, when given back to Z3. `z3_label/1`
     can then loop forever.
   - Example: `z3_push(3 * X:real = 1), z3_label([X])`.
-- [ ] **4. A time limit or Ctrl-C can be lost** (`z3_swi_foreign.c:682`).
+- [x] **4. A time limit or Ctrl-C can be lost** (`z3_swi_foreign.c:682`). Fixed on
+  branch `last-findings`.
   - `interruptible_run` calls `Z3_interrupt` once. Z3 clears its cancel flag when a check starts, so an
     interrupt sent before the helper thread has entered the check has no effect.
-  - Fix: while `raised` is set and the job is not done, call `Z3_interrupt` again on every poll.
+  - Confirmed with a 0.3 s delay added before the check: a time limit of 0.1 s took effect only when the check
+    ended by itself, after 1.7 s. The test suite cannot reproduce it without such a delay.
 
 ## Wrong answers without an error
 
@@ -54,17 +56,16 @@ Fixed: 21 of 24. (Items 23 and 24 were found while fixing others.)
 - [x] **10. An unbound value in a floating-point constant is taken as NaN** (`type_inference.pl:315`). Fixed in
   PR #69.
 
-- [ ] **23. Function names with a null character are cut short** (`atom_utf8` in `z3_swi_foreign.c`).
+- [x] **23. Function names with a null character are cut short** (`atom_utf8` in `z3_swi_foreign.c`). Fixed on
+  branch `last-findings`.
   - Confirmed: `z3_push('f\0\b'(1) = 1 and 'f\0\c'(1) = 2)` is inconsistent, since both functions become `f`.
     Unlikely in practice. Constants with such names are rejected.
-  - Fix: have `atom_utf8` fail for them, and its callers check for that.
 
-- [ ] **24. SMT-LIB2 sorts with built-in names get the built-in meaning** (`prolog_sort_term` in
-  `z3_swi_foreign.c`).
+- [x] **24. SMT-LIB2 sorts with built-in names get the built-in meaning** (`prolog_sort_term` in
+  `z3_swi_foreign.c`). Fixed on
+  branch `last-findings`.
   - Confirmed: `(declare-sort regex 0)` makes its constants regular expressions, as `regex` is a built-in sort
     here but not in SMT-LIB2.
-  - Fix: during import, reject uninterpreted sorts for which `builtin_sort_name` is true, inside arrays and
-    quantifiers too.
 
 ## Valid input rejected, or the wrong error
 
@@ -72,8 +73,8 @@ Fixed: 21 of 24. (Items 23 and 24 were found while fixing others.)
   PR #78.
   - Examples, both `l_type_error`: `z3_push(forall([x:int], exists([y], y > x)), S)` and
     `z3_push(forall([x:int], implies(isoneof(x, 1, 2), x < 3)), S)`.
-- [x] **12. Whole-number reals inside compound model values cannot be used again** (`z3_swi_foreign.c:2628`). Fixed on
-  branch `reals-in-values`.
+- [x] **12. Whole-number reals inside compound model values cannot be used again** (`z3_swi_foreign.c:2628`). Fixed in
+  PR #79.
   - 2.0 comes back as the integer 2, which type inference rejects inside a datatype term or an array.
   - Example: with `point(x:real, y:real)` declared, the model value of `p:point = point(1.0, 2.0)` is
     `point(1, 2)`, and `z3_push(q:point = point(1, 2), S)` gives `l_type_error`.

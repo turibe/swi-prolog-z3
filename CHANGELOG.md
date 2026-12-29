@@ -52,6 +52,12 @@
 - **Reals inside datatype terms, arrays and function arguments** are written as reals in values from Z3, as in
   `point(1.0, 2.0)` or `f(5.0) = 7`. They used to be integers, `point(1, 2)`, which gave a type error when used in a
   formula, so `z3_label/1` failed. Other values are as before: `x = 2`. The C code has changed: run `make`.
+- **Faster** `z3_push/1` and, in the stateful REPL, `add/1` for formulas with many new symbols.
+- **Fixed**: a time limit or Ctrl-C that came just as Z3 started a check could be ignored until the check ended.
+- **Fixed**: a function, datatype, constructor or field name with a null character is an error, as it was for
+  constants. The name used to be cut short there, so that two functions could become one.
+- **Sorts that an SMT-LIB2 script declares with the name of a built-in sort here**, such as `regex` or `real`, now
+  raise a `permission_error`. They used to become the built-in sort. The C code has changed: run `make`.
 - **Fixed**: `z3_declare_enum/2` could crash if a datatype of the same name had been rejected. It now raises a
   `permission_error`. The C code has changed: run `make`.
 

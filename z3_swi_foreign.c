@@ -7,7 +7,6 @@
 #include <assert.h>
 #include <stdatomic.h>
 #include <pthread.h>
-#include <wchar.h>
 #include <time.h>
 #include <limits.h>
 #include <math.h>
@@ -99,10 +98,13 @@ static void free_converted_names(void) {
   num_converted_names = max_converted_names = 0;
 }
 
-// The text of a. Never NULL: an atom without text, such as a handle, gives a name nothing else has.
+// The text of a, or NULL, without an exception, if it has a null character, where Z3 would cut it short.
+// An atom without text, such as a handle, gives a name nothing else has.
 static const char *atom_utf8(atom_t a) {
-  const char *chars = PL_atom_nchars(a, NULL);     // the atom's own text; NULL if it has wide characters
+  size_t length;
+  const char *chars = PL_atom_nchars(a, &length);  // the atom's own text; NULL if it has wide characters
   if (chars != NULL) {
+    if (strlen(chars) != length) return NULL;
     const char *c = chars;
     while (*c != '\0' && (unsigned char) *c < 0x80) c++;
     if (*c == '\0') return chars;                   // ASCII: no conversion needed
@@ -118,20 +120,15 @@ static const char *atom_utf8(atom_t a) {
   char *s;
   if (!PL_atom_mbchars(a, &len, &s, BUF_MALLOC | REP_UTF8)) return "<no text>";
   converted_names[num_converted_names++] = s;
-  return s;
+  return strlen(s) == len ? s : NULL;
 }
 
 // The text of the atom in t. Fails, without an exception, if t is not an atom, or has a null character.
 static bool get_atom_utf8(term_t t, const char **s) {
   atom_t a;
-  size_t len;
   if (!PL_get_atom(t, &a) || !PL_is_atom(t)) return false;
-  const char *latin1 = PL_atom_nchars(a, &len);
-  if (latin1 != NULL && strlen(latin1) != len) return false;
-  const wchar_t *wide = latin1 == NULL ? PL_atom_wchars(a, &len) : NULL;
-  if (wide != NULL && wcslen(wide) != len) return false;
   *s = atom_utf8(a);
-  return true;
+  return *s != NULL;
 }
 
 static atom_t new_atom_utf8(const char *s) {
@@ -140,6 +137,10 @@ static atom_t new_atom_utf8(const char *s) {
 
 static int put_atom_utf8(term_t t, const char *s) {
   return PL_put_chars(t, PL_ATOM | REP_UTF8, (size_t) -1, s);
+}
+
+static int unify_string_utf8(term_t t, const char *s) {
+  return PL_unify_chars(t, PL_STRING | REP_UTF8, (size_t) -1, s);
 }
 
 
@@ -273,7 +274,6 @@ typedef struct ModelStruct *model_ref;
   An AST used after that needs its own reference: the declaration maps and the solver take theirs,
   z3_ast blobs take one in acquire_obj_blob, and initialize_handle takes one for the sorts in the handle.
 */
-static _Thread_local int locks_held = 0; // more than one if a signal handler uses another handle meanwhile
 static _Thread_local handle current_handle = NULL; // the handle this thread locked last
 
 // Keeps a until the current handle is unlocked, and returns it. a can be NULL, after an error.
@@ -537,7 +537,6 @@ static int lock_handle(term_t t, handle *hp) {
   }
   drain_pending(h);
   enter_handle(h);
-  locks_held++;
   *hp = h;
   return TRUE;
 }
@@ -545,7 +544,7 @@ static int lock_handle(term_t t, handle *hp) {
 static void unlock_handle(handle h) {
   leave_handle(h);
   pthread_mutex_unlock(&h->lock);
-  if (--locks_held == 0) free_converted_names();
+  if (current_handle == NULL) free_converted_names(); // not if a signal handler used another handle meanwhile
 }
 
 /*
@@ -682,6 +681,8 @@ static int get_obj(term_t t, PL_blob_t *type, handle h, void **ptr) {
   searches, so the check runs on a helper thread while this one waits, handling signals every
   CHECK_POLL_MS. If a handler raises an exception, Z3_interrupt stops the check, and this returns
   FALSE, with the exception pending, once the helper has finished. Otherwise it sets *result.
+  Z3 forgets an interrupt that comes before the check has really started, so it is sent again at every
+  poll until the check ends.
   The caller holds h->lock, so nothing else uses the context meanwhile; the helper makes no
   Prolog calls.
 */
@@ -715,6 +716,16 @@ static void *run_check(void *arg) {
   return NULL;
 }
 
+// Makes Z3 forget an interrupt that came just after a check ended, which would otherwise stop the next
+// operation, such as Z3_model_eval. Only a check resets it, so this makes one with nothing to do.
+static void clear_interrupt(Z3_context ctx) {
+  Z3_solver empty = Z3_mk_simple_solver(ctx);
+  if (empty == NULL) return;
+  Z3_solver_inc_ref(ctx, empty);
+  Z3_solver_check(ctx, empty);
+  Z3_solver_dec_ref(ctx, empty);
+}
+
 // Runs the check described by job (see interruptible_check) on a helper thread, handling signals.
 static int interruptible_run(handle h, struct check_job *job_in, Z3_lbool *result) {
   struct check_job job = *job_in;
@@ -740,17 +751,16 @@ static int interruptible_run(handle h, struct check_job *job_in, Z3_lbool *resul
       deadline.tv_nsec += CHECK_POLL_MS * 1000000L;
       if (deadline.tv_nsec >= 1000000000L) { deadline.tv_sec += 1; deadline.tv_nsec -= 1000000000L; }
       pthread_cond_timedwait(&job.finished, &job.mutex, &deadline);
-      if (!job.done && !raised) {
+      if (!job.done) {
         pthread_mutex_unlock(&job.mutex);
-        if (PL_handle_signals() < 0) { // a handler raised an exception: stop the search
-          raised = TRUE;
-          Z3_interrupt(h->ctx);
-        }
+        if (!raised && PL_handle_signals() < 0) raised = TRUE; // a handler raised an exception: stop the search
+        if (raised) Z3_interrupt(h->ctx); // at every poll: the check may not have started at the last one
         pthread_mutex_lock(&job.mutex);
       }
     }
     pthread_mutex_unlock(&job.mutex);
     pthread_join(helper, NULL);
+    if (raised) clear_interrupt(h->ctx);
   }
   pthread_cond_destroy(&job.finished);
   pthread_mutex_destroy(&job.mutex);
@@ -1000,7 +1010,7 @@ static foreign_t z3_declarations_string_foreign_locked(handle h, term_t handle_t
   decl_map declaration_map = h->declarations;
   Z3_context ctx = h->ctx;
   Z3_string rstring =  Z3_ast_map_to_string(ctx, declaration_map);
-  return PL_unify_chars(result, PL_STRING | REP_UTF8, (size_t) -1, rstring);
+  return unify_string_utf8(result, rstring);
 }
 
 static foreign_t z3_enums_string_foreign_locked(handle h, term_t handle_term, term_t result);
@@ -1019,7 +1029,7 @@ static foreign_t z3_enums_string_foreign_locked(handle h, term_t handle_term, te
   decl_map declaration_map = h->enum_declarations;
   Z3_context ctx = h->ctx;
   Z3_string rstring =  Z3_ast_map_to_string(ctx, declaration_map);
-  return PL_unify_chars(result, PL_STRING | REP_UTF8, (size_t) -1, rstring);
+  return unify_string_utf8(result, rstring);
 }
 
 
@@ -1596,12 +1606,18 @@ static int datatype_term(Z3_context ctx, Z3_sort s, term_t term) {
     && PL_cons_functor(term, PL_new_functor(PL_new_atom("datatype"), 2), args, args + 1);
 }
 
-static bool builtin_sort_name(const char *name) {
+// True if name, as a sort in a formula, is a built-in sort, or an error: see mk_sort.
+static bool predefined_sort_name(const char *name) {
   static const char *names[] = {"bool", "boolean", "int", "integer", "real", "string", "float", "double",
-                                "float16", "float32", "float64", "float128", "roundingmode",
-                                "regex", "array", "bv", "fp", "uninterpreted", NULL};
+                                "float16", "float32", "float64", "float128", "roundingmode", "regex", NULL};
   for (int i = 0; names[i] != NULL; i++) if (strcmp(names[i], name) == 0) return true;
   return false;
+}
+
+// True if name cannot be a datatype: a predefined sort, or a name used to make sorts, such as bv in bv(8).
+static bool builtin_sort_name(const char *name) {
+  return predefined_sort_name(name) || strcmp(name, "array") == 0 || strcmp(name, "bv") == 0
+    || strcmp(name, "fp") == 0 || strcmp(name, "uninterpreted") == 0;
 }
 
 // True if term mentions one of the n atoms in names, anywhere inside.
@@ -1653,6 +1669,7 @@ static foreign_t z3_declare_datatypes_foreign_locked(handle h, term_t specs) {
     if (!PL_get_arg(1, head, arg)) return FALSE;
     if (!PL_get_atom_ex(arg, &names[nd])) return FALSE;
     const char *name = atom_utf8(names[nd]);
+    if (name == NULL) return PL_type_error("atom", arg);        // as z3_declare_enum/3
     if (builtin_sort_name(name)) return PL_permission_error("declare", "datatype", arg);
     if (Z3_ast_map_contains(ctx, h->enum_sorts, mk_ast_key(ctx, name, 0))) return PL_permission_error("declare", "datatype", arg);
     for (size_t i = 0; i < nd; i++) if (names[i] == names[nd]) return PL_permission_error("declare", "datatype", arg);
@@ -1690,6 +1707,7 @@ static foreign_t z3_declare_datatypes_foreign_locked(handle h, term_t specs) {
       size_t arity;
       if (!PL_get_name_arity(c, &cname, &arity)) { ok = PL_type_error("datatype_constructor", c); break; }
       const char *cname_s = atom_utf8(cname);
+      if (cname_s == NULL) { ok = PL_type_error("datatype_constructor", c); break; }
       char *is_name = recognizer_name(cname_s);
       if (is_name == NULL) { ok = PL_resource_error("memory"); break; }
       ok = check_unused(h, new_names, cname_s, arity) && check_unused(h, new_names, is_name, 1);
@@ -1699,14 +1717,15 @@ static foreign_t z3_declare_datatypes_foreign_locked(handle h, term_t specs) {
       if (ok && (field_names == NULL || field_sorts == NULL || refs == NULL)) ok = PL_resource_error("memory");
       term_t field = PL_new_term_ref(), fname = PL_new_term_ref(), fsort = PL_new_term_ref();
       for (size_t j = 1; ok && j <= arity; j++) {
-        atom_t fa, sa;
+        atom_t sa;
+        const char *fname_s;
         if (!PL_get_arg(j, c, field) || !PL_is_functor(field, PL_new_functor(PL_new_atom(":"), 2))
-            || !PL_get_arg(1, field, fname) || !PL_get_arg(2, field, fsort) || !PL_get_atom(fname, &fa)) {
+            || !PL_get_arg(1, field, fname) || !PL_get_arg(2, field, fsort) || !get_atom_utf8(fname, &fname_s)) {
           ok = PL_type_error("datatype_field", field);
           break;
         }
-        ok = check_unused(h, new_names, atom_utf8(fa), 1);
-        field_names[j - 1] = Z3_mk_string_symbol(ctx, atom_utf8(fa));
+        ok = check_unused(h, new_names, fname_s, 1);
+        field_names[j - 1] = Z3_mk_string_symbol(ctx, fname_s);
         size_t ref = nd;
         if (ok && PL_get_atom(fsort, &sa)) {
           for (size_t i = 0; i < nd; i++) if (names[i] == sa) ref = i;
@@ -1991,7 +2010,7 @@ static foreign_t z3_solver_smtlib2_foreign_locked(handle h, term_t string_term) 
     Z3_solver_assert(ctx, fresh, Z3_ast_vector_get(ctx, assertions, i));
   }
   Z3_string text = Z3_solver_to_string(ctx, fresh);
-  int ok = text != NULL && PL_unify_chars(string_term, PL_STRING | REP_UTF8, (size_t) -1, text);
+  int ok = text != NULL && unify_string_utf8(string_term, text);
   Z3_solver_dec_ref(ctx, fresh);
   Z3_ast_vector_dec_ref(ctx, assertions);
   return ok;
@@ -2028,6 +2047,7 @@ struct collected {
   unsigned *ids; size_t id_capacity, id_count;
   Z3_func_decl *decls; size_t decl_capacity, decl_count;
   Z3_sort *sorts; size_t sort_capacity, sort_count;   // the datatype sorts used
+  Z3_sort clash;             // a sort of the script whose name means another sort in formulas, or NULL
 };
 
 // Adds id to the visited set; false if it was there already (or memory ran out, set *failed).
@@ -2064,7 +2084,28 @@ static void add_declaration(struct collected *c, Z3_func_decl d, bool *failed) {
   c->decls[c->decl_count++] = d;
 }
 
-static void add_datatype_sort(Z3_context ctx, struct collected *c, Z3_sort s, bool *failed) {
+// Sets c->clash if s, or a sort inside it, is one that a script declares under the name of a built-in sort. Such
+// names, as regex or real, are free in SMT-LIB2, but s would become the built-in sort in formulas.
+static void check_sort_name(Z3_context ctx, struct collected *c, Z3_sort s) {
+  switch (Z3_get_sort_kind(ctx, s)) {
+  case Z3_ARRAY_SORT:
+    check_sort_name(ctx, c, Z3_get_array_sort_domain(ctx, s));
+    check_sort_name(ctx, c, Z3_get_array_sort_range(ctx, s));
+    break;
+  case Z3_UNINTERPRETED_SORT:
+    if (predefined_sort_name(Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, s)))) c->clash = s;
+    break;
+  case Z3_DATATYPE_SORT:
+    if (builtin_sort_name(Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, s)))) c->clash = s;
+    break;
+  default:
+    break;
+  }
+}
+
+// Notes that the formulas use the sort s: checks its name, and adds it to c if it is a datatype.
+static void add_sort(Z3_context ctx, struct collected *c, Z3_sort s, bool *failed) {
+  check_sort_name(ctx, c, s);
   if (Z3_get_sort_kind(ctx, s) != Z3_DATATYPE_SORT) return;
   for (size_t i = 0; i < c->sort_count; i++) if (c->sorts[i] == s) return;
   if (c->sort_count == c->sort_capacity) {
@@ -2074,6 +2115,12 @@ static void add_datatype_sort(Z3_context ctx, struct collected *c, Z3_sort s, bo
     c->sorts = sorts; c->sort_capacity = cap;
   }
   c->sorts[c->sort_count++] = s;
+  for (unsigned i = 0; i < Z3_get_datatype_sort_num_constructors(ctx, s); i++) {
+    Z3_func_decl constructor = Z3_get_datatype_sort_constructor(ctx, s, i);
+    for (unsigned j = 0; j < Z3_get_domain_size(ctx, constructor); j++) {
+      check_sort_name(ctx, c, Z3_get_domain(ctx, constructor, j));
+    }
+  }
 }
 
 // Collects in c the uninterpreted functions and constants that ast uses, in order of first use.
@@ -2085,16 +2132,16 @@ static void collect_declarations(Z3_context ctx, Z3_ast ast, struct collected *c
     Z3_func_decl d = Z3_get_app_decl(ctx, app);
     if (Z3_get_decl_kind(ctx, d) == Z3_OP_UNINTERPRETED) {
       add_declaration(c, d, failed);
-      for (unsigned i = 0; i < Z3_get_domain_size(ctx, d); i++) add_datatype_sort(ctx, c, Z3_get_domain(ctx, d, i), failed);
+      for (unsigned i = 0; i < Z3_get_domain_size(ctx, d); i++) add_sort(ctx, c, Z3_get_domain(ctx, d, i), failed);
     }
-    add_datatype_sort(ctx, c, Z3_get_sort(ctx, ast), failed);
+    add_sort(ctx, c, Z3_get_sort(ctx, ast), failed);
     unsigned n = Z3_get_app_num_args(ctx, app);
     for (unsigned i = 0; i < n; i++) collect_declarations(ctx, Z3_get_app_arg(ctx, app, i), c, failed);
     break;
   }
   case Z3_QUANTIFIER_AST:
     for (unsigned i = 0; i < Z3_get_quantifier_num_bound(ctx, ast); i++)
-      add_datatype_sort(ctx, c, Z3_get_quantifier_bound_sort(ctx, ast, i), failed);
+      add_sort(ctx, c, Z3_get_quantifier_bound_sort(ctx, ast, i), failed);
     collect_declarations(ctx, Z3_get_quantifier_body(ctx, ast), c, failed);
     break;
   default:
@@ -2199,6 +2246,10 @@ static foreign_t z3_parse_smtlib2_foreign_locked(handle h, term_t string_term, t
   term_t dlist = PL_new_term_ref(), dterm = PL_new_term_ref();
   PL_put_nil(dlist);
   ok = TRUE;
+  if (c.clash != NULL) {
+    ok = put_atom_utf8(dterm, Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, c.clash)))
+      && PL_permission_error("declare", "sort", dterm);         // FALSE
+  }
   // The enumeration sorts first, at the end of the list, so their values are declared when the
   // functions are.
   for (size_t i = c.sort_count; ok && i > 0; i--) {
@@ -2263,7 +2314,7 @@ foreign_t z3_eval_smtlib2_foreign(term_t script_term, term_t output_term) {
   Z3_set_error_handler(ctx, z3_swi_error_handler);
   Z3_string out = Z3_eval_smtlib2_string(ctx, text);
   int ok = out != NULL && Z3_get_error_code(ctx) == Z3_OK
-    && PL_unify_chars(output_term, PL_STRING | REP_UTF8, (size_t) -1, out);
+    && unify_string_utf8(output_term, out);
   Z3_del_context(ctx);
   return ok;
 }
@@ -2789,24 +2840,20 @@ static foreign_t ast_to_term_scoped(const Z3_context ctx, Z3_ast ast, term_t ter
     const unsigned arity = Z3_get_app_num_args(ctx, app);
     DEBUG("We have a Z3_app_ast of arity %d\n", arity);
     term_t subterms = PL_new_term_refs(arity);
-    Z3_decl_kind app_kind = Z3_get_decl_kind(ctx, Z3_get_app_decl(ctx, app));
+    Z3_func_decl decl = Z3_get_app_decl(ctx, app);
+    Z3_decl_kind app_kind = Z3_get_decl_kind(ctx, decl);
     bool fixed_sorts = app_kind == Z3_OP_DT_CONSTRUCTOR || app_kind == Z3_OP_STORE || app_kind == Z3_OP_CONST_ARRAY
       || app_kind == Z3_OP_UNINTERPRETED;
     for (int i=0; i<arity; ++i) {
       Z3_ast subterm_ast = Z3_get_app_arg(ctx, app, i);
-      if (fixed_sorts) {
-        if (!fixed_sort_argument_to_term(ctx, subterm_ast, subterms+i, scope)) return FALSE;
-        continue;
-      }
-      if (!ast_to_term_scoped(ctx, subterm_ast, subterms+i, scope)) {
-        return FALSE;
-      }
+      int ok = fixed_sorts ? fixed_sort_argument_to_term(ctx, subterm_ast, subterms+i, scope)
+                           : ast_to_term_scoped(ctx, subterm_ast, subterms+i, scope);
+      if (!ok) return FALSE;
     }
-    Z3_func_decl decl = Z3_get_app_decl(ctx, app);
     Z3_symbol symbol = Z3_get_decl_name(ctx, decl);
     term_t t = PL_new_term_ref();
     functor_t func;
-    if (Z3_get_decl_kind(ctx, decl) == Z3_OP_CONST_ARRAY) {
+    if (app_kind == Z3_OP_CONST_ARRAY) {
       // const_array(IndexSort, Value), as accepted by term_to_ast; the sort is not an argument in Z3.
       term_t sort_and_value = PL_new_term_refs(2);
       return prolog_sort_term(ctx, Z3_get_array_sort_domain(ctx, Z3_get_sort(ctx, ast)), sort_and_value)
@@ -2912,7 +2959,7 @@ static foreign_t z3_ast_string_foreign_locked(handle h, term_t handle_term, term
     return rval;
   }
   Z3_string rstring = Z3_ast_to_string(h->ctx, z3_form);
-  return PL_unify_chars(result, PL_STRING | REP_UTF8, (size_t) -1, rstring);
+  return unify_string_utf8(result, rstring);
 }
 
 /*
@@ -3310,6 +3357,7 @@ static int add_objective(handle h, Z3_optimize o, term_t objective, struct objec
     return PL_domain_error("z3_objective", objective);
   }
   const char *n = atom_utf8(name);
+  if (n == NULL) return PL_domain_error("z3_objective", objective);
   term_t arg = PL_new_term_ref();
   if ((strcmp(n, "minimize") == 0 || strcmp(n, "maximize") == 0) && arity == 1) {
     if (!PL_get_arg(1, objective, arg)) return FALSE;
@@ -3472,6 +3520,10 @@ Z3_func_decl make_function_declaration(handle h, const term_t formula, term_t ra
    }
 
    const char *name_string = atom_utf8(name);
+   if (name_string == NULL) {
+     ERROR("a name should not have a null character\n");
+     return NULL;
+   }
    DEBUG("Making function declaration based on %s/%lu\n", name_string, arity);
    const Z3_symbol symbol = Z3_mk_string_symbol(ctx, name_string);
    Z3_sort *domain = malloc(sizeof(Z3_sort) * arity);
@@ -3967,6 +4019,7 @@ Z3_sort mk_sort(handle h, term_t expression) {
     }
 
     const char *name_string = atom_utf8(name);
+    if (name_string == NULL) return NULL;
     // INFO("sort expression %s has arity %lu\n", name_string, arity);
 
     if (strcmp(name_string, "array") == 0) { // array(IndexSort, ValueSort)
@@ -4609,11 +4662,8 @@ static Z3_ast algebraic_from_term(const handle h, const term_t formula) {
   const Z3_context ctx = h->ctx;
   term_t approx = PL_new_term_ref(), root = PL_new_term_ref();
   term_t coeffs = PL_new_term_ref(), index_term = PL_new_term_ref();
-  atom_t root_name;
-  size_t root_arity;
   if (!PL_get_arg(1, formula, approx) || !PL_get_arg(2, formula, root)
-      || !PL_get_name_arity(root, &root_name, &root_arity)
-      || root_arity != 2 || strcmp(atom_utf8(root_name), "root") != 0
+      || !PL_is_functor(root, PL_new_functor(PL_new_atom("root"), 2))
       || !PL_get_arg(1, root, coeffs) || !PL_get_arg(2, root, index_term)) {
     ERROR("algebraic/2: expected algebraic(Approx, root(Coefficients, Index))\n");
     return NULL;
@@ -4731,9 +4781,8 @@ static Z3_ast quantifier_from_term(const handle h, decl_map declaration_map, con
   Z3_ast result = NULL;
   int ok = TRUE;
   for (size_t i = 0; ok && PL_get_list(tail, head, tail); i++) {
-    atom_t functor_name; size_t functor_arity; const char *chars; atom_t a;
-    ok = PL_get_name_arity(head, &functor_name, &functor_arity) && functor_arity == 2
-      && strcmp(atom_utf8(functor_name), ":") == 0
+    const char *chars; atom_t a;
+    ok = PL_is_functor(head, declaration_pair_functor)
       && PL_get_arg(1, head, name) && PL_get_arg(2, head, sort_term)
       && PL_get_atom(name, &a) && get_atom_utf8(name, &chars);
     if (!ok) { ERROR("forall/exists: each bound variable should be Name:Sort\n"); break; }
@@ -5058,6 +5107,10 @@ Z3_ast term_to_ast(const handle h, decl_map declaration_map, const term_t formul
     DEBUG("arity is %lu\n", arity);
 
     const char *name_string = atom_utf8(name);
+    if (name_string == NULL) {
+      ERROR("a name should not have a null character\n");
+      return NULL;
+    }
     DEBUG("functor name: %s\n", name_string);
 
     if (strcmp(name_string, ":")==0) { // Path where : is not handled at the Prolog level but given directly to Z3
