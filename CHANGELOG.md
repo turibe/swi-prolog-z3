@@ -5,8 +5,9 @@
 - **Regular expressions**: `str_in_re(S, R)`, with `R` made of `str_to_re`, `re_range`, `re_star`, `re_union` and
   others, or by `z3_regex/2` from a pattern such as `"[a-z]+-[0-9]{3}"`. The terms' names are now reserved, and
   so is the sort name `regex`. The C code has changed: run `make`.
-- **New example**: `examples/access_policy.pl` checks access policies, combining datatypes, regular expressions, bit
-  vectors, explanations and more.
+- **New examples** that combine several features: `examples/access_policy.pl` checks access policies, with datatypes,
+  regular expressions, bit vectors, explanations and more, and `examples/configurator.pl` configures a product, with
+  datatypes, reals, optimization, explanations and more.
 - **`z3_reset/0` inside `findall_in_new_solver/4`** (which the stateful REPL uses) now raises a `permission_error`.
   It used to end in another error, and clear the formulas pushed outside.
 - **Fixed**: a compound term can have several sort annotations that agree, as in `(f(a:int):int):int`, and a
