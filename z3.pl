@@ -231,13 +231,13 @@ z3_declare_datatype(Name, Constructors) :-
 %  Declares the datatypes in Datatypes, a list of Name-Constructors, together, so that they can refer
 %  to each other (see z3_declare_datatype/2 and z3_declare_datatypes/2 in z3_swi_foreign). Raises
 %  `permission_error(declare, ...)` for a constructor, recognizer or field name that is a built-in
-%  name, such as `select` or `and`, or already declared.
+%  name, such as `select` or `algebraic`, or already declared.
 z3_declare_datatypes(Datatypes) :-
     must_be(list, Datatypes),
     forall(( member(_-Cs, Datatypes), is_list(Cs), member(C, Cs), datatype_function_name(C, Name) ),
-           (   mappable_symbol(Name)
-           ->  true
-           ;   permission_error(declare, function, Name)
+           (   reserved_function(Name)
+           ->  permission_error(declare, function, Name)
+           ;   true
            )),
     (get_global_handle(H) -> true ; new_global_handle(H)),
     clear_undone_declarations(H),
@@ -2412,6 +2412,21 @@ test(mutual_recursion) :-
 test(reserved_name, [error(permission_error(declare, function, select))]) :-
     z3_reset,
     z3_declare_datatype(bad, [select(a:int)]).
+
+% These were accepted, but algebraic(1, 2), for example, was then an error in a formula.
+test(reserved_special_form, [forall(( member(Name, [algebraic, bv_numeral, mk_numeral, mk_unsigned_int64]),
+                                      member(C, [Name, c(Name:int)]) )),
+                             error(permission_error(declare, function, Name))]) :-
+    z3_reset,
+    z3_declare_datatype(bad, [C, other]).
+
+test(reserved_constructor_with_fields, [error(permission_error(declare, function, algebraic))]) :-
+    z3_reset,
+    z3_declare_datatype(bad, [algebraic(a:int, b:int)]).
+
+test(reserved_constructor_in_script, [error(permission_error(declare, function, algebraic))]) :-
+    z3_reset,
+    z3_push_smtlib2("(declare-datatypes ((num 0)) (((algebraic (a Int)) (other)))) (declare-const x num) (assert (= x other))").
 
 test(listed) :-
     z3_reset,

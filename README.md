@@ -393,8 +393,8 @@ Datatypes that refer to each other are declared together, with `z3_declare_datat
 
 Like enumerations, datatypes are not undone by backtracking, and `z3_reset/0` clears them;
 `z3_datatypes/1` lists them, enumerations included. A constructor, recognizer or field name cannot
-be a built-in name, such as `select`. Not supported yet: parametric datatypes, such as `list(T)`, and
-fields whose sort contains a datatype being declared, such as `array(int, tree)`.
+be a built-in name, such as `select` or `algebraic` (see Reserved names). Not supported yet:
+parametric datatypes, such as `list(T)`, and fields whose sort contains a datatype being declared, such as `array(int, tree)`.
 [examples/datatypes.pl](examples/datatypes.pl) has worked examples: a list found by Z3, injectivity,
 no cycles, a tree of a given shape, a record, an option type, mutual recursion, and SMT-LIB2.
 

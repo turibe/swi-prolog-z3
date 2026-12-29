@@ -8,7 +8,7 @@ functions, bit vectors, arithmetic (nonlinear too, with exact irrational values 
 logic and equality, pseudo-Boolean `atleast`/`atmost`, strings and regular expressions, arrays, quantifiers and IEEE floating
 point; unsat cores, explanations and relaxations, optimization, timeouts and interrupts; SMT-LIB2 import
 and export; algebraic datatypes; and Prolog variables in formulas, with `z3_label/1`. Still open:
-items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24, 28, 31, 32 and 33.
+items 11 and 12, the leftovers listed under the items that are done, and items 13, 17, 24, 28, 31 and 32.
 
 ## Gaps in what is already there
 
@@ -314,12 +314,12 @@ same names again, to reject a sort that an SMT-LIB2 script declares under one of
 `mk_sort` would let such a script's sort become the built-in one again (finding 24 of
 [REVIEW-FINDINGS.md](REVIEW-FINDINGS.md)). One table, from names to sorts, could serve both.
 
-### 33. Reserved names for constructors and fields (small, but needs a decision)
+### 33. Reserved names for constructors and fields (done)
 
 An SMT-LIB2 script cannot declare a function named `algebraic`, `bv_numeral`, `mk_numeral` or `mk_unsigned_int64`,
-which have a meaning in formulas (`reserved_function/1` in `type_inference.pl`). `z3_declare_datatypes/1` checks
-with `mappable_symbol/1` instead, so it accepts them as constructors and fields. Using `reserved_function/1` there
-too would be consistent, but would reject names that are accepted now.
+which have a meaning in formulas (`reserved_function/1` in `type_inference.pl`). `z3_declare_datatypes/1` accepted
+them as constructors and fields, although a formula could not then use a constructor such as `algebraic/2`. Now it
+makes the same check, and raises a `permission_error`.
 
 ## Releases
 
