@@ -615,7 +615,8 @@ M = model{constants:[a=6], functions:[]}.
 ```
 
 Only the assertions in scope at the end of a script are taken; other commands, such as `check-sat`,
-are ignored. Enumeration sorts (`declare-datatypes` whose constructors have no arguments) are
+are ignored. A script that uses a Z3 operation formulas do not have, such as `abs`, raises a `domain_error`.
+Enumeration sorts (`declare-datatypes` whose constructors have no arguments) are
 declared as by `z3_declare_enum/2`, and other datatypes as by `z3_declare_datatypes/1`. At the lower level,
 `z3_solver_smtlib2/2` exports a handle's assertions, `z3_parse_smtlib2/4` parses a script into formulas
 and declarations, and `z3_eval_smtlib2(Script, Output)` runs a whole script, `check-sat` and `get-model`

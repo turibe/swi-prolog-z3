@@ -6,6 +6,7 @@
               print_declarations/1,
               remove_type_annotations/2,
               reset_var_counts/0,  % internal attribute variables count
+              reserve_var_names/1, % +Names: do not give these names to new variables
               valid_status/1,
               valid_status_list/1,
               z3_declare/3,
@@ -55,6 +56,23 @@ inc_var_count(X) :- nb_getval(varcount, X),
                     New is X + 1,
                     nb_setval(varcount, New).
 
+% The constant names for Prolog variables: $v_0, $v_1, ... The $ keeps them apart from the user's names.
+var_name(Count, Name) :- atom_concat('$v_', Count, Name).
+
+%! reserve_var_names(+Names) is det.
+%  Makes sure that add_z3_attribute/2 will not use any of the atoms in Names for a new variable. Needed
+%  for the constants of an SMT-LIB2 script, which can come from variables of an earlier session.
+reserve_var_names(Names) :- forall(member(Name, Names), reserve_var_name(Name)).
+
+reserve_var_name(Name) :- var_name(Suffix, Name),
+                          atom_number(Suffix, Count),
+                          integer(Count),
+                          nb_getval(varcount, Next),
+                          Count >= Next, !,
+                          New is Count + 1,
+                          nb_setval(varcount, New).
+reserve_var_name(_).
+
 %! add_z3_attribute(+Var, -Attribute) is det.
 %  Attribute is Var's `z3` attribute, a fresh constant name, added if Var has none yet.
 add_z3_attribute(V, Attr) :- must_be(var, V),
@@ -62,7 +80,7 @@ add_z3_attribute(V, Attr) :- must_be(var, V),
                           true.
 add_z3_attribute(V, Attr) :- must_be(var, V),
                           inc_var_count(Count),
-                          atom_concat(v_, Count, Attr),
+                          var_name(Count, Attr),
                           put_attr(V, z3, Attr).
 
 

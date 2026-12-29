@@ -1367,8 +1367,17 @@ static foreign_t z3_declare_enum_foreign_locked(handle h, term_t handle_term, te
   Z3_func_decl *enum_testers  = malloc(sizeof(Z3_func_decl) * n);
   Z3_sort s = Z3_mk_enumeration_sort(ctx, sort_name, n, enum_names, enum_consts, enum_testers);
 
+  if (s == NULL) {
+    // Z3 already has a datatype of that name, though it is not in enum_sorts: it keeps the names of
+    // datatypes that z3_declare_datatypes/2 could not make. The arrays were not filled in.
+    free(enum_names);
+    free(enum_consts);
+    free(enum_testers);
+    return PL_permission_error("declare", "datatype", sort_name_term);
+  }
+
   // The first map operation below could free these otherwise.
-  for (i = 0; s != NULL && i < n; i++) {
+  for (i = 0; i < n; i++) {
     keep_ast((Z3_ast) enum_consts[i]);
     keep_ast((Z3_ast) enum_testers[i]);
   }
@@ -2247,7 +2256,7 @@ static int prolog_sort_term(Z3_context ctx, Z3_sort sort, term_t term) {
 
 // The Prolog name of a Z3 operation whose Z3 name differs, or NULL: the string operations (see the
 // str_ cases in compound_to_ast), which Z3 prints with SMT-LIB names such as str.len that Prolog code
-// would have to quote, and the conversions Z3 inserts when integers and reals are mixed.
+// would have to quote, the conversions Z3 inserts when integers and reals are mixed, and others.
 static const char *string_operation_name(Z3_decl_kind kind) {
   switch (kind) {
   case Z3_OP_SEQ_CONCAT:   return "str_concat";
@@ -2282,6 +2291,7 @@ static const char *string_operation_name(Z3_decl_kind kind) {
   case Z3_OP_TO_INT:       return "real2int";   // Z3: to_int
   case Z3_OP_ITE:          return "ite";        // Z3: if
   case Z3_OP_LE:           return "=<";         // Z3: <=, which is not Prolog's
+  case Z3_OP_IMPLIES:      return "implies";    // Z3: =>
   // Floating point: Z3 prints fp.add and so on, and roundNearestTiesToEven for rne.
   case Z3_OP_FPA_RM_NEAREST_TIES_TO_EVEN: return "rne";
   case Z3_OP_FPA_RM_NEAREST_TIES_TO_AWAY: return "rna";

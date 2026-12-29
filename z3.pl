@@ -78,7 +78,9 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
               ]).
 
 :- use_module(type_inference, [
+                  algebraic_value/1,
                   mappable_symbol/1,
+                  parameters/2,
                   quantifier/3,
                   typecheck_term/5
               ]).
@@ -87,6 +89,7 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
                   ground_version/3,
                   remove_type_annotations/2,
                   reset_var_counts/0,
+                  reserve_var_names/1,
                   valid_status_list/1,
                   z3_declare/3,            % +Handle, +Formula,+Type    Declares Formula to have Type.
                   z3_declare_types_for_symbols/3,
@@ -817,13 +820,16 @@ z3_smtlib2(String) :-
 %  Its datatypes (`declare-datatypes`, enumerations included) are declared, as by
 %  z3_declare_datatypes/1, unless they already are, with the same constructors; like
 %  z3_declare_datatypes/1, this is not undone by backtracking. Fails, printing Z3's message, if
-%  String does not parse.
+%  String does not parse. Raises `domain_error(supported_smtlib2_operation, Name/Arity)` if String uses
+%  a Z3 operation that formulas do not have, such as `abs`.
 z3_smtlib2_formulas(String, Formulas) :-
     setup_call_cleanup(z3_new_handle(H),
                        z3_parse_smtlib2(H, String, Formulas0, Declarations),
                        z3_free_handle(H)),
-    ensure_datatypes(Declarations),
-    maplist(annotate_formula(Declarations), Formulas0, Formulas).
+    maplist(annotate_formula(Declarations), Formulas0, Formulas),
+    findall(Name, (member(Name:_, Declarations), atom(Name)), Constants),
+    reserve_var_names(Constants),
+    ensure_datatypes(Declarations).
 
 % Declares the datatypes in Declarations (datatype(Name, Constructors) terms, from z3_parse_smtlib2/4)
 % that are not declared yet, together, since they can refer to each other. One already declared must
@@ -852,7 +858,9 @@ z3_push_smtlib2(String) :-
 
 % Annotates each use of a declared constant or function in F with its sort. Declarations are
 % Name:Sort and Name(ArgSort, ...):Sort, as from z3_parse_smtlib2/4. A quantifier's bound variables
-% shadow constants of the same name.
+% shadow constants of the same name. Any other name must be built in, or a function of one of the
+% datatypes in Declarations: otherwise it is a Z3 operation without a counterpart here, which z3_push/1
+% would take for an uninterpreted function.
 annotate_formula(Declarations, F, Annotated) :-
     annotate(F, Declarations, Annotated).
 
@@ -860,20 +868,23 @@ annotate(X, Ds, A) :-
     atom(X), !,
     (   memberchk(X:Sort, Ds), atom(X)
     ->  A = (X:Sort)
-    ;   A = X
+    ;   check_known(X, 0, Ds),
+        A = X
     ).
 annotate(X, _, X) :- \+ compound(X), !.
 annotate(Q, Ds, A) :-
     quantifier(Q, Vars, Body), !,
     findall(Name, (member(V, Vars), (V = Name:_ -> true ; V = Name)), Bound),
     exclude([N:_]>>memberchk(N, Bound), Ds, Inner),
-    annotate(Body, Inner, Body1),
+    annotate(Body, [bound(Bound)|Inner], Body1),
     Q =.. [Quantifier, _, _],
     A =.. [Quantifier, Vars, Body1].
 annotate(fp_value(V, S), _, fp_value(V, S)) :- !.            % a constant whose arguments are not terms
+annotate(X, _, X) :- algebraic_value(X), !.                  % likewise
 annotate(X, Ds, A) :-
     compound_name_arguments(X, Name, Args),
-    maplist([Arg, Arg1]>>annotate(Arg, Ds, Arg1), Args, Args1),
+    (parameters(X, Parameters) -> true ; Parameters = []),   % arguments that are not terms, such as sorts
+    annotate_arguments(Args, 1, Parameters, Ds, Args1),
     length(Args, N),
     length(ArgSorts, N),
     Template =.. [Name|ArgSorts],
@@ -881,8 +892,27 @@ annotate(X, Ds, A) :-
     ->  maplist([Arg, S, (Arg:S)]>>true, Args1, ArgSorts, Typed),
         X1 =.. [Name|Typed],
         A = (X1:Range)
-    ;   A =.. [Name|Args1]
+    ;   check_known(Name, N, Ds),
+        A =.. [Name|Args1]
     ).
+
+annotate_arguments([], _, _, _, []).
+annotate_arguments([Arg|Args], I, Parameters, Ds, [Arg1|Args1]) :-
+    (   memberchk(I, Parameters)
+    ->  Arg1 = Arg
+    ;   annotate(Arg, Ds, Arg1)
+    ),
+    I1 is I + 1,
+    annotate_arguments(Args, I1, Parameters, Ds, Args1).
+
+% Raises an error unless Name, which has no declaration in Ds, has a meaning in formulas.
+check_known(Name, _, _) :- \+ mappable_symbol(Name), !.
+check_known(Name, 0, Ds) :- member(bound(Names), Ds), memberchk(Name, Names), !.
+check_known(Name, _, Ds) :-
+    member(datatype(_, Constructors), Ds),
+    member(C, Constructors),
+    datatype_function_name(C, Name), !.
+check_known(Name, Arity, _) :- domain_error(supported_smtlib2_operation, Name/Arity).
 
 %! z3_push_and_print(+Formula, -Status)
 %  Pushes the formula, and prints a model.
@@ -1215,6 +1245,14 @@ test(isoneof) :-
     z3_push(isoneof(x:int, a, b, c)),
     z3_push(x <> a), z3_push(x <> c),
     z3_is_implied(x = b).
+
+% The constants made for variables used to be v_0, v_1, ..., which the user's names could clash with.
+test(attribute_names_no_clash) :-
+    z3_reset,
+    z3_push(v_0:int = 1 and v_1:int = 1 and X:int = 2),
+    z3_eval(X, V),
+    assertion(V == 2),
+    assertion(\+ z3_is_implied(X = v_0)).
 
 :- end_tests(attribute).
 
@@ -2039,6 +2077,53 @@ test(enumeration_round_trip) :-
     z3_reset,
     z3_push_smtlib2(S),
     assertion(z3_is_implied(t <> low)).
+
+% => used to become an uninterpreted function.
+test(implication, [fail]) :-
+    z3_reset,
+    z3_push_smtlib2("(declare-const p Bool) (declare-const q Bool) (assert p) (assert (=> p q)) (assert (not q))").
+
+test(implication_chain) :-
+    z3_smtlib2_formulas("(declare-const p Bool) (declare-const q Bool) (assert (=> p q p))", Fs),
+    assertion(Fs == [implies(p:bool, implies(q:bool, p:bool))]).
+
+test(implication_round_trip) :-
+    z3_reset,
+    z3_push(a -> b),
+    z3_smtlib2(S),
+    z3_reset,
+    z3_push_smtlib2(S),
+    z3_push(a),
+    assertion(z3_is_implied(b)).
+
+% So did Z3 operations that formulas do not have. Now they are errors.
+test(unsupported_operation, [forall(member(F-Op, ["(= (abs x) 7)"-abs/1,
+                                                  "(= (bvcomp b b) #b1)"-bvcomp/2,
+                                                  "(forall ((y Int)) (>= (abs y) x))"-abs/1])),
+                             error(domain_error(supported_smtlib2_operation, Op))]) :-
+    format(string(S), "(declare-const x Int) (declare-const b (_ BitVec 8)) (assert ~s)", [F]),
+    z3_smtlib2_formulas(S, _).
+
+% Sorts inside formulas are not operations, and neither are bound variables.
+test(sorts_and_bound_variables) :-
+    z3_reset,
+    z3_push_smtlib2("(declare-sort U 0) (declare-const u U) (declare-const a (Array U Int)) (declare-const r Real)
+                     (declare-const f (_ FloatingPoint 8 24))
+                     (assert (= a ((as const (Array U Int)) 3)))
+                     (assert (forall ((y Int)) (exists ((z Int)) (> z y))))
+                     (assert (= f ((_ to_fp 8 24) RNE r)))"),
+    assertion(z3_is_implied(select(a, u) = 3)).
+
+% The constants of a script can come from the variables of an earlier session: new variables differ.
+test(variables_of_earlier_session) :-
+    z3_reset,
+    z3_push(X:int > 3 and X < 5),
+    z3_smtlib2(S),
+    z3_reset,
+    z3_push_smtlib2(S),
+    z3_push(Y:int = 1),
+    z3_eval(Y, V),
+    assertion(V == 1).
 
 :- end_tests(z3pl_smtlib2).
 

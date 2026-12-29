@@ -7,6 +7,7 @@
               typecheck_formula_list/3, % convenience
               typecheck_to_list/3, % convenience
               mappable_symbol/1, % true if arg is not a pre-declared atom or function symbol
+              parameters/2,      % +Term, -Positions: the arguments that are not terms, such as sorts
               builtin_constant/1, % builtin_constant(?Name): true, false, the rounding modes, re_all and so on
               algebraic_value/1, % true for an algebraic(Approx, root(Coefficients, Index)) number
               quantifier/3,      % quantifier(+Q, -BoundVariables, -Body) for forall/2 and exists/2
