@@ -318,7 +318,7 @@ same names again, to reject a sort that an SMT-LIB2 script declares under one of
 An SMT-LIB2 script cannot declare a function named `algebraic`, `bv_numeral`, `mk_numeral` or `mk_unsigned_int64`,
 which have a meaning in formulas (`reserved_function/1` in `type_inference.pl`). `z3_declare_datatypes/1` accepted
 them as constructors and fields, although a formula could not then use a constructor such as `algebraic/2`. Now it
-makes the same check, and raises a `permission_error`.
+makes the same check, and raises a `permission_error`, except for constructors without fields, which are constants.
 
 ## Releases
 

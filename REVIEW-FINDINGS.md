@@ -4,7 +4,7 @@ Findings of a code review of `main` at commit `6b1f9ef` (2026-12-28). Line numbe
 review read the code without running it, so an open finding is **unconfirmed** unless it says otherwise:
 reproduce it before fixing it. When one is fixed, tick its box and say where.
 
-Fixed: 24 of 24. (Items 23 and 24 were found while fixing others.)
+Fixed: 28 of 35. (Items 23 and 24 were found while fixing others; 25 to 35 are from a second review, at the end.)
 
 ## Crashes and hangs
 
@@ -121,3 +121,44 @@ Fixed: 24 of 24. (Items 23 and 24 were found while fixing others.)
 - [x] **22. `explain/2` can return a core with duplicates** (`stateful_repl.pl:411`). Fixed in
   PR #81.
   - Example: `add(x:int > 3), explain([x < 2, x < 2], Core)` gives both copies.
+
+## Second review
+
+Findings of a review of PRs #82 and #83, `main` at commit `ad55175` (2026-12-29), including older problems in the
+code around them. Line numbers refer to that commit. Items 25 to 31 are confirmed; the review reports the same
+for the others, but they have not been reproduced since.
+
+- [x] **25. A constructor without fields cannot have a name such as `algebraic`** (`z3.pl:238`). Fixed on
+  branch `smtlib2-datatypes`.
+  - PR #82 introduced it. An enumeration can have such a value, so what `z3_smtlib2/1` wrote for it could not be read
+    back.
+  - Example: `z3_declare_enum(kind, [algebraic, other]), z3_push(x:kind = algebraic), z3_smtlib2(S), z3_reset,
+    z3_push_smtlib2(S)`.
+  - `mk_numeral` and `mk_unsigned_int64` could not be used as constants in formulas either.
+- [x] **26. An SMT-LIB2 script's datatype used only inside another sort is lost** (`z3_swi_foreign.c:2144`). Fixed on
+  branch `smtlib2-datatypes`.
+  - A datatype that is only the sort of a field, or inside an array's sort, became an uninterpreted sort, so an
+    inconsistent script could be accepted.
+- [x] **27. The stateful REPL's `add_smtlib2/1` loses the script's datatypes** (`stateful_repl.pl:491`). Fixed on
+  branch `smtlib2-datatypes`.
+  - Example: a script with the enumeration `light`, `dark` that asserts `(= light dark)` was accepted.
+- [x] **28. A script's own sort can become a datatype declared before** (`z3.pl:849`). Fixed on
+  branch `smtlib2-datatypes`.
+  - Example: after `z3_declare_enum(color, [red, green])`, a script with `(declare-sort color 0)` and three
+    different constants of that sort was refused as inconsistent.
+- [ ] **29. SMT-LIB2 arrays with several indexes lose all but the first** (`z3_swi_foreign.c:2118`, `2420`).
+  - Example: `(declare-const a (Array Int Real Int)) (assert (= (select a 1 2.0) 3))` is a type error, as `a` becomes an
+    `array(int, int)`. A script's own sort `regex`, as a later index, is not refused either.
+- [ ] **30. A constructor list that is not a proper list is accepted** (`z3.pl:237`).
+  - It also skips the check for built-in names, as in `z3_declare_datatype(bad, [select(a:int), other|_])`.
+- [ ] **31. A datatype can have the name of an uninterpreted sort in use** (`z3.pl:243`).
+  - Its values then cannot be used with the constants of that sort. The stateful REPL checks this, with `sort_in_use/1`.
+  - Example: `z3_push(x:tint = y), z3_declare_datatype(tint, [red, green]), z3_push(x = red, S)` gives `l_type_error`.
+- [ ] **32. Sorts of a script that formulas do not have become uninterpreted** (`z3_swi_foreign.c:2429`).
+  - `(Seq Int)` and `(Seq Bool)` both become the sort `'Seq'`. An error would be better.
+- [ ] **33. A sort can have the name of an SMT-LIB2 sort, such as `'Int'`** (`z3_swi_foreign.c:1645`).
+  - `z3_smtlib2/1` then writes a script that cannot be read. Example: `z3_push(not(a:'Int' = b)), z3_smtlib2(S)`.
+- [ ] **34. A script cannot list an enumeration's values in another order** (`z3.pl:874`).
+  - It raises a `domain_error`, although `z3_declare_enum/2` accepts them in any order.
+- [ ] **35. The empty name `''` comes back as `<null>`** (`z3_swi_foreign.c:1559`).
+  - Example: `z3_push('':int = 3), z3_model(M)`. It would be better refused, like a name with a null character.

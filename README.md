@@ -392,8 +392,8 @@ Datatypes that refer to each other are declared together, with `z3_declare_datat
 ```
 
 Like enumerations, datatypes are not undone by backtracking, and `z3_reset/0` clears them;
-`z3_datatypes/1` lists them, enumerations included. A constructor, recognizer or field name cannot
-be a built-in name, such as `select` or `algebraic` (see Reserved names). Not supported yet:
+`z3_datatypes/1` lists them, enumerations included. A constructor with fields, a recognizer or a field cannot
+have a built-in name, such as `select` or `algebraic` (see Reserved names). Not supported yet:
 parametric datatypes, such as `list(T)`, and fields whose sort contains a datatype being declared, such as `array(int, tree)`.
 [examples/datatypes.pl](examples/datatypes.pl) has worked examples: a list found by Z3, injectivity,
 no cycles, a tree of a given shape, a record, an option type, mutual recursion, and SMT-LIB2.
@@ -621,7 +621,8 @@ M = model{constants:[a=6], functions:[]}.
 Only the assertions in scope at the end of a script are taken; other commands, such as `check-sat`,
 are ignored. A script that uses a Z3 operation formulas do not have, such as `abs`, raises a `domain_error`.
 Enumeration sorts (`declare-datatypes` whose constructors have no arguments) are
-declared as by `z3_declare_enum/2`, and other datatypes as by `z3_declare_datatypes/1`. At the lower level,
+declared as by `z3_declare_enum/2`, and other datatypes as by `z3_declare_datatypes/1`. A script cannot
+declare a sort of its own with the name of a datatype declared before. At the lower level,
 `z3_solver_smtlib2/2` exports a handle's assertions, `z3_parse_smtlib2/4` parses a script into formulas
 and declarations, and `z3_eval_smtlib2(Script, Output)` runs a whole script, `check-sat` and `get-model`
 included, in a fresh Z3 context, giving Z3's output. In the stateful REPL, `smtlib2/1` and

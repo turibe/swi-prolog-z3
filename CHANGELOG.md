@@ -62,7 +62,14 @@
   `permission_error`. The C code has changed: run `make`.
 - **More names are refused for constructors and fields**: `z3_declare_datatype/2` raises a `permission_error` for
   `algebraic`, `bv_numeral`, `mk_numeral` and `mk_unsigned_int64`, as for other built-in names. It used to accept
-  them, but a formula could not then use a constructor such as `algebraic(1, 2)`.
+  them, but a formula could not then use a constructor such as `algebraic(1, 2)`. A constructor without fields can
+  have these names, or that of any built-in function, such as `select`, as an enumeration's value can.
+- **Fixed**: an SMT-LIB2 script's datatype that is used only in a field of another, or inside an array's sort, became
+  an uninterpreted sort, so an inconsistent script could be accepted. The C code has changed: run `make`.
+- **Fixed**, in the stateful REPL: `add_smtlib2/1` declares the script's datatypes. Their constructors used to become
+  uninterpreted constants, so a script that says that two of them are equal was accepted.
+- **Fixed**: an SMT-LIB2 script that declares its own sort with the name of a datatype or enumeration declared before
+  raises a `permission_error`. Its sort used to become that datatype.
 
 ## 0.9.0 (2026-12-27)
 

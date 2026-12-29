@@ -2110,41 +2110,36 @@ static void add_declaration(struct collected *c, Z3_func_decl d, bool *failed) {
   c->decls[c->decl_count++] = d;
 }
 
-// Sets c->clash if s, or a sort inside it, is one that a script declares under the name of a built-in sort. Such
-// names, as regex or real, are free in SMT-LIB2, but s would become the built-in sort in formulas.
-static void check_sort_name(Z3_context ctx, struct collected *c, Z3_sort s) {
+// Notes that the formulas use the sort s: adds to c the datatypes in it, those only used in an array or in another
+// datatype's fields included. Sets c->clash if one of its sorts is one that a script declares under the name of a
+// built-in sort. Such names, as regex or real, are free in SMT-LIB2, but would mean the built-in sort in formulas.
+static void add_sort(Z3_context ctx, struct collected *c, Z3_sort s, bool *failed) {
   switch (Z3_get_sort_kind(ctx, s)) {
   case Z3_ARRAY_SORT:
-    check_sort_name(ctx, c, Z3_get_array_sort_domain(ctx, s));
-    check_sort_name(ctx, c, Z3_get_array_sort_range(ctx, s));
-    break;
+    add_sort(ctx, c, Z3_get_array_sort_domain(ctx, s), failed);
+    add_sort(ctx, c, Z3_get_array_sort_range(ctx, s), failed);
+    return;
   case Z3_UNINTERPRETED_SORT:
     if (find_predefined_sort(Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, s))) != NULL) c->clash = s;
-    break;
+    return;
   case Z3_DATATYPE_SORT:
-    if (builtin_sort_name(Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, s)))) c->clash = s;
     break;
   default:
-    break;
+    return;
   }
-}
-
-// Notes that the formulas use the sort s: checks its name, and adds it to c if it is a datatype.
-static void add_sort(Z3_context ctx, struct collected *c, Z3_sort s, bool *failed) {
-  check_sort_name(ctx, c, s);
-  if (Z3_get_sort_kind(ctx, s) != Z3_DATATYPE_SORT) return;
   for (size_t i = 0; i < c->sort_count; i++) if (c->sorts[i] == s) return;
+  if (builtin_sort_name(Z3_get_symbol_string(ctx, Z3_get_sort_name(ctx, s)))) c->clash = s;
   if (c->sort_count == c->sort_capacity) {
     size_t cap = c->sort_capacity ? 2 * c->sort_capacity : 8;
     Z3_sort *sorts = realloc(c->sorts, cap * sizeof(Z3_sort));
     if (sorts == NULL) { *failed = true; return; }
     c->sorts = sorts; c->sort_capacity = cap;
   }
-  c->sorts[c->sort_count++] = s;
+  c->sorts[c->sort_count++] = s;      // before its fields, which can have sort s
   for (unsigned i = 0; i < Z3_get_datatype_sort_num_constructors(ctx, s); i++) {
     Z3_func_decl constructor = Z3_get_datatype_sort_constructor(ctx, s, i);
     for (unsigned j = 0; j < Z3_get_domain_size(ctx, constructor); j++) {
-      check_sort_name(ctx, c, Z3_get_domain(ctx, constructor, j));
+      add_sort(ctx, c, Z3_get_domain(ctx, constructor, j), failed);
     }
   }
 }
