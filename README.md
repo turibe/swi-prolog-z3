@@ -630,7 +630,9 @@ included, in a fresh Z3 context, giving Z3's output. In the stateful REPL, `smtl
 Converting assertions back to Prolog (here, and in `z3_solver_assertions/2`) keeps numerals' sorts,
 so the formulas mean the same when pushed again: a real is a float (`2.0`), `int2real(N)` for an
 integer too large for a float to hold exactly, or a Prolog rational (`1r3`); a bit vector is
-`int2bv(Width, N)`. Model values stay plain numbers.
+`int2bv(Width, N)`. Model values are plain numbers,
+except that a real inside a datatype term, an array or a function's arguments is written like that, as in
+`point(1.0, 1r3)`, since an integer would be a type error there.
 
 ### Reserved names
 

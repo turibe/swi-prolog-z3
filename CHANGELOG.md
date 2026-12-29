@@ -49,6 +49,9 @@
   objectives of `z3_optimize/2` accept the first two.
 - **Fixed**: `z3_minimal_core/2` could raise a `type_error` if a formula outside the core had a sort annotation
   that the core needed.
+- **Reals inside datatype terms, arrays and function arguments** are written as reals in values from Z3, as in
+  `point(1.0, 2.0)` or `f(5.0) = 7`. They used to be integers, `point(1, 2)`, which gave a type error when used in a
+  formula, so `z3_label/1` failed. Other values are as before: `x = 2`. The C code has changed: run `make`.
 - **Fixed**: `z3_declare_enum/2` could crash if a datatype of the same name had been rejected. It now raises a
   `permission_error`. The C code has changed: run `make`.
 

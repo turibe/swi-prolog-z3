@@ -4,7 +4,7 @@ Findings of a code review of `main` at commit `6b1f9ef` (2026-12-28). Line numbe
 review read the code without running it, so an open finding is **unconfirmed** unless it says otherwise:
 reproduce it before fixing it. When one is fixed, tick its box and say where.
 
-Fixed: 20 of 24. (Items 23 and 24 were found while fixing others.)
+Fixed: 21 of 24. (Items 23 and 24 were found while fixing others.)
 
 ## Crashes and hangs
 
@@ -68,25 +68,25 @@ Fixed: 20 of 24. (Items 23 and 24 were found while fixing others.)
 
 ## Valid input rejected, or the wrong error
 
-- [x] **11. Macros and nested quantifiers in a quantifier's body are not expanded** (`z3_utils.pl:226`). Fixed on
-  branch `expand-and-annotate`.
+- [x] **11. Macros and nested quantifiers in a quantifier's body are not expanded** (`z3_utils.pl:226`). Fixed in
+  PR #78.
   - Examples, both `l_type_error`: `z3_push(forall([x:int], exists([y], y > x)), S)` and
     `z3_push(forall([x:int], implies(isoneof(x, 1, 2), x < 3)), S)`.
-- [ ] **12. Whole-number reals inside compound model values cannot be used again** (`z3_swi_foreign.c:2628`).
+- [x] **12. Whole-number reals inside compound model values cannot be used again** (`z3_swi_foreign.c:2628`). Fixed on
+  branch `reals-in-values`.
   - 2.0 comes back as the integer 2, which type inference rejects inside a datatype term or an array.
   - Example: with `point(x:real, y:real)` declared, the model value of `p:point = point(1.0, 2.0)` is
     `point(1, 2)`, and `z3_push(q:point = point(1, 2), S)` gives `l_type_error`.
-  - Fix: keep numerals' sorts inside compound values, or accept an integer literal where a real is expected.
 - [x] **13. Unifying with a variable that has only other attributes raises an error** (`z3.pl:284`). Fixed in
   PR #76.
   - `attr_unify_hook/2` calls `add_z3_attribute/2`, which `z3.pl` does not import, and which would make a new
     name anyway.
   - Example: `dif(Y, 1), z3_push(X:int > 3), X = Y`.
-- [x] **14. `z3_minimal_core/2` loses sort annotations outside the core** (`z3.pl:484`). Fixed on
-  branch `expand-and-annotate`.
+- [x] **14. `z3_minimal_core/2` loses sort annotations outside the core** (`z3.pl:484`). Fixed in
+  PR #78.
   - Example: `z3_minimal_core([x:bv(8) = z, bvugt(x, 5), bvult(x, 3)], Core)` raises a `type_error`.
-- [x] **15. `z3_eval/2` rejects macros and annotated compound terms** (`z3.pl:746`). Fixed on
-  branch `expand-and-annotate`.
+- [x] **15. `z3_eval/2` rejects macros and annotated compound terms** (`z3.pl:746`). Fixed in
+  PR #78.
   - `z3_optimize/2` (`z3.pl:429`) does not expand macros in its objectives either.
   - Examples: after `z3_push(f(a:int):int = 5)`, `z3_eval(f(a:int):int, V)`; `z3_eval(alldifferent(a, b), V)`;
     `z3_optimize([soft(isoneof(x:int, 1, 2))], M)`.
