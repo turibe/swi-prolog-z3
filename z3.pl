@@ -279,15 +279,16 @@ attribute_goals(V) :- get_attr(V, z3, Attr),
                       \+ R = l_false.
 
 %% Worth keeping an inverse map of "fake Z3 constants" to Prolog vars? Might need it for eval...
+% z3_push/1 fails if the equality is inconsistent, and also if it is ill-typed: it is then not pushed, so
+% succeeding would lose the variable's constraints.
 attr_unify_hook(Attr, Var) :- get_attr(Var, z3, Other), !,
                               debug(z3(unify), "Unifying two Z3 variables, ~w and ~w", [Attr, Other]),
-                              z3_push(==(Attr, Other), R),
-                              \+ R = l_false.
+                              z3_push(==(Attr, Other)).
 attr_unify_hook(Attr, Var) :- var(Var), !,
                               add_z3_attribute(Var, Attr).
 attr_unify_hook(Attr, Formula) :-
     %% report(informational, status("Hook got", Attr, Formula)),
-    z3_push(==(Attr, Formula), R), \+ (R = l_false).
+    z3_push(==(Attr, Formula)).
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
@@ -1253,6 +1254,26 @@ test(attribute_names_no_clash) :-
     z3_eval(X, V),
     assertion(V == 2),
     assertion(\+ z3_is_implied(X = v_0)).
+
+% Unifying with something of another sort used to succeed, losing the variable's constraints.
+test(unify_wrong_sort, [forall(member(V, ["abc", [1, 2], true, 2.5])), fail]) :-
+    z3_reset,
+    z3_push(X:int > 3),
+    X = V.
+
+test(unify_variables_of_different_sorts, [fail]) :-
+    z3_reset,
+    z3_push(X:int > 3),
+    z3_push(Y:string = "a"),
+    X = Y.
+
+% Failing leaves the variable and its constraints as they were.
+test(unify_after_wrong_sort) :-
+    z3_reset,
+    z3_push(X:int > 3),
+    assertion(\+ X = "abc"),
+    assertion(\+ X = 2),
+    X = 7.
 
 :- end_tests(attribute).
 
