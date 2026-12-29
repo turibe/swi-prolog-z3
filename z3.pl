@@ -100,6 +100,7 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
                   z3_datatype_declarations_assoc/2,
                   add_datatype_declarations/3,
                   check_constant_names/1,
+                  uses_sort/2,
                   z3_expand_term/2
                   ]
              ).
@@ -111,6 +112,8 @@ type_inference_global_backtrackable does keep a --- backtrackable --- type map.
 
 :- use_module(library(assoc)).
 :- use_module(library(ordsets)).
+:- use_module(library(pairs)).
+:- use_module(library(ugraphs), [vertices_edges_to_ugraph/3, reachable/3]).
 :- use_module(library(debug)).   % debug/3, for the z3(handle) topic
 
 :- reexport(z3_regex).           % z3_regex/2, which writes regular expressions in the usual notation
@@ -234,11 +237,7 @@ z3_declare_datatype(Name, Constructors) :-
 %  name, such as `select` or `algebraic`, or already declared.
 z3_declare_datatypes(Datatypes) :-
     must_be(list, Datatypes),
-    forall(( member(_-Cs, Datatypes), is_list(Cs), member(C, Cs), datatype_function_name(C, Name) ),
-           (   reserved_function(Name)
-           ->  permission_error(declare, function, Name)
-           ;   true
-           )),
+    check_datatype_names(Datatypes),
     (get_global_handle(H) -> true ; new_global_handle(H)),
     clear_undone_declarations(H),
     z3_declare_datatypes(H, Datatypes),
@@ -254,11 +253,26 @@ clear_undone_declarations(H) :-
     ;   true
     ).
 
-% The names a constructor declares: its own, its recognizer's, and its fields'.
+% Raises an error if one of the constructors, recognizers or fields of Datatypes (a list of Name-Constructors)
+% has a built-in name. A constructor without fields is a constant: like an enumeration's value, it can have the
+% name of a built-in function.
+check_datatype_names(Datatypes) :-
+    forall(( member(_-Cs, Datatypes), is_list(Cs), member(C, Cs) ),
+           (   check_constant_names([C]),
+               forall(datatype_function_name(C, Name), check_function_name(Name))
+           )).
+
+check_function_name(Name) :-
+    (   reserved_function(Name)
+    ->  permission_error(declare, function, Name)
+    ;   true
+    ).
+
+% The names of the functions a constructor declares: its own, if it has fields, its recognizer's, and its fields'.
 datatype_function_name(C, Name) :-
     callable(C),
     functor(C, CName, _),
-    (   Name = CName
+    (   compound(C), Name = CName
     ;   atom_concat(is_, CName, Name)
     ;   compound(C), arg(_, C, Field), nonvar(Field), Field = Name:_, atom(Name)
     ).
@@ -841,8 +855,17 @@ z3_smtlib2(String) :-
 %  z3_declare_datatypes/1, this is not undone by backtracking. Fails, printing Z3's message, if
 %  String does not parse. Raises `domain_error(supported_smtlib2_operation, Name/Arity)` if String uses
 %  a Z3 operation that formulas do not have, such as `abs`, and a `permission_error` if String declares a
-%  function with a reserved name, such as `minus`, a constant such as `rne`, or a sort such as `regex`.
+%  function with a reserved name, such as `minus`, a constant such as `rne`, or a sort such as `regex` or with the
+%  name of a datatype declared before.
 z3_smtlib2_formulas(String, Formulas) :-
+    smtlib2_script(String, Formulas, Datatypes),
+    (get_global_handle(H) -> true ; new_global_handle(H)),
+    missing_datatypes(H, Formulas, Datatypes, Groups),
+    maplist(z3_declare_datatypes, Groups).
+
+% smtlib2_script(+String, -Formulas, -Datatypes): Formulas is the assertions of String, annotated, and Datatypes
+% (a list of Name-Constructors) the datatypes they use. Declares nothing.
+smtlib2_script(String, Formulas, Datatypes) :-
     setup_call_cleanup(z3_new_handle(H),
                        z3_parse_smtlib2(H, String, Formulas0, Declarations),
                        z3_free_handle(H)),
@@ -850,35 +873,49 @@ z3_smtlib2_formulas(String, Formulas) :-
     maplist(annotate_formula(Declarations), Formulas0, Formulas),
     findall(Name, (member(Name:_, Declarations), atom(Name)), Constants),
     reserve_var_names(Constants),
-    ensure_datatypes(Declarations).
+    findall(Name-Cs, member(datatype(Name, Cs), Declarations), Datatypes).
 
 % Raises an error if a declaration of a script has a name that means something else in formulas.
 check_not_reserved(Name:_) :- atom(Name), !, check_constant_names([Name]).
 check_not_reserved(Function:_) :- !,
     functor(Function, Name, _),
-    (   reserved_function(Name)
-    ->  permission_error(declare, function, Name)
-    ;   true
-    ).
-check_not_reserved(datatype(_, _)).      % z3_declare_datatypes/1 checks these
+    check_function_name(Name).
+check_not_reserved(datatype(_, _)).      % missing_datatypes/4 checks these
 
-% Declares the datatypes in Declarations (datatype(Name, Constructors) terms, from z3_parse_smtlib2/4)
-% that are not declared yet, together, since they can refer to each other. One already declared must
-% have the same constructors.
-ensure_datatypes(Declarations) :-
-    (get_global_handle(H) -> true ; new_global_handle(H)),
+% missing_datatypes(+Handle, +Formulas, +Datatypes, -Groups): Groups is the Datatypes of a script (from
+% smtlib2_script/3) that Handle does not have, as lists to declare in order, each with z3_declare_datatypes. One that
+% Handle has must have the same constructors. If the script uses the name of one of Handle's datatypes for a sort of
+% its own, that sort would become the datatype: raises a `permission_error`.
+missing_datatypes(H, Formulas, Datatypes, Groups) :-
     z3_datatypes(H, Existing),
-    findall(Name-Cs,
-            ( member(datatype(Name, Cs), Declarations),
-              (   memberchk(datatype(Name, Old), Existing)
-              ->  ( Old == Cs -> fail ; domain_error(datatype(Name, Old), Cs) )
-              ;   true
-              ) ),
-            New),
-    (   New == []
+    forall(( member(datatype(Name, _), Existing), \+ memberchk(Name-_, Datatypes) ),
+           (   uses_sort(Formulas-Datatypes, Name)
+           ->  permission_error(declare, sort, Name)
+           ;   true
+           )),
+    exclude(has_datatype(Existing), Datatypes, New),
+    check_datatype_names(New),
+    datatype_groups(New, Groups).
+
+has_datatype(Existing, Name-Cs) :-
+    memberchk(datatype(Name, Old), Existing),
+    (   Old == Cs
     ->  true
-    ;   z3_declare_datatypes(New)
+    ;   domain_error(datatype(Name, Old), Cs)
     ).
+
+% datatype_groups(+Datatypes, -Groups): Groups is Datatypes, with those that refer to each other in one group, and
+% each group after the ones it refers to. (A field can have a sort such as array(int, D) only if D is declared before.)
+datatype_groups(Datatypes, Groups) :-
+    pairs_keys(Datatypes, Names),
+    findall(N-M, ( member(N-Cs, Datatypes), member(M, Names), uses_sort(Cs, M) ), Edges),
+    vertices_edges_to_ugraph(Names, Edges, Graph),
+    findall((Size-Reached)-(N-Cs),
+            ( member(N-Cs, Datatypes), reachable(N, Graph, Reached), length(Reached, Size) ),
+            Keyed),
+    keysort(Keyed, Sorted),              % what a datatype refers to reaches fewer, or the same ones
+    group_pairs_by_key(Sorted, Pairs),
+    pairs_values(Pairs, Groups).
 
 %! z3_push_smtlib2(+String) is semidet.
 %  Pushes the assertions of String, an SMT-LIB2 script (see z3_smtlib2_formulas/2), one at a time.
@@ -943,7 +980,7 @@ check_known(Name, 0, Ds) :- member(bound(Names), Ds), memberchk(Name, Names), !.
 check_known(Name, _, Ds) :-
     member(datatype(_, Constructors), Ds),
     member(C, Constructors),
-    datatype_function_name(C, Name), !.
+    ( C == Name ; datatype_function_name(C, Name) ), !.
 check_known(Name, Arity, _) :- domain_error(supported_smtlib2_operation, Name/Arity).
 
 %! z3_push_and_print(+Formula, ?Status)
@@ -2266,6 +2303,42 @@ test(reserved_sort, [forall(member(Name-S, [
                      error(permission_error(declare, sort, Name))]) :-
     z3_push_smtlib2(S).
 
+% A datatype used only in a field of another, or in an array, used to become an uninterpreted sort, so these
+% inconsistent scripts were accepted.
+test(nested_datatypes, [forall(member(S, [
+          "(declare-datatypes ((b 0)) (((b1)))) (declare-datatypes ((a 0)) (((mka (fb b)))))
+           (declare-const x a) (declare-const y a) (assert (not (= x y)))",
+          "(declare-datatypes ((b 0)) (((b1)))) (declare-const x (Array Int b)) (declare-const y (Array Int b))
+           (assert (not (= x y)))",
+          "(declare-datatypes ((b 0)) (((b1)))) (declare-datatypes ((a 0)) (((mka (fb (Array Int b))))))
+           (declare-const x a) (declare-const y a) (assert (not (= x y)))"]))]) :-
+    z3_reset,
+    assertion(\+ z3_push_smtlib2(S)),
+    z3_datatypes(Ds),
+    assertion(memberchk(datatype(b, [b1]), Ds)).
+
+% Datatypes that refer to each other are declared together, after the ones they use inside arrays.
+test(datatype_order) :-
+    z3_reset,
+    z3_push_smtlib2("(declare-datatypes ((e 0)) (((e1) (e2))))
+                     (declare-datatypes ((t 0) (f 0)) (((node (m (Array Int e)) (kids f))) ((nil) (cons (hd t) (tl f)))))
+                     (declare-const x t) (assert (= (select (m x) 3) e2)) (assert (not (= (kids x) nil)))"),
+    assertion(z3_is_implied(select(m(x:t), 3) = e2)),
+    assertion(z3_is_implied(is_cons(kids(x:t)))),
+    z3_datatypes(Ds),
+    assertion(length(Ds, 3)).
+
+% A script's own sort with the name of a datatype declared before used to become that datatype.
+test(sort_named_as_datatype, [forall(member(S, [
+          "(declare-sort color 0) (declare-const a color) (declare-const b color) (declare-const c color)
+           (assert (distinct a b c))",
+          "(declare-sort color 0) (assert (exists ((a color) (b color) (c color)) (distinct a b c)))",
+          "(declare-sort color 0) (declare-datatypes ((w 0)) (((mkw (fc color))))) (declare-const a w) (assert (= a a))"])),
+                              error(permission_error(declare, sort, color))]) :-
+    z3_reset,
+    z3_declare_enum(color, [red, green]),
+    z3_push_smtlib2(S).
+
 % (Z3's parser refuses bool itself.)
 test(reserved_sort_names, [forall(member(Name, [boolean, int, integer, real, string, regex, float16, float32,
                                                  float64, float128, roundingmode, float, double])),
@@ -2421,11 +2494,27 @@ test(reserved_name, [error(permission_error(declare, function, select))]) :-
     z3_declare_datatype(bad, [select(a:int)]).
 
 % These were accepted, but algebraic(1, 2), for example, was then an error in a formula.
-test(reserved_special_form, [forall(( member(Name, [algebraic, bv_numeral, mk_numeral, mk_unsigned_int64]),
-                                      member(C, [Name, c(Name:int)]) )),
+test(reserved_special_form, [forall(member(Name, [algebraic, bv_numeral, mk_numeral, mk_unsigned_int64])),
                              error(permission_error(declare, function, Name))]) :-
     z3_reset,
-    z3_declare_datatype(bad, [C, other]).
+    z3_declare_datatype(bad, [c(Name:int), other]).
+
+% A constructor without fields can have the name of a built-in function, and be read back from SMT-LIB2.
+test(constant_constructor_named_as_function,
+     [forall(( member(Name, [algebraic, bv_numeral, mk_numeral, mk_unsigned_int64, select, power]),
+               member(Declare, [z3_declare_enum, z3_declare_datatype]) ))]) :-
+    z3_reset,
+    call(Declare, kind, [Name, other]),
+    z3_push(x:kind = Name),
+    z3_smtlib2(S),
+    z3_reset,
+    z3_push_smtlib2(S),
+    assertion(z3_is_implied(x = Name)),
+    assertion(\+ z3_is_consistent(x = other)).
+
+test(reserved_constant_constructor, [error(permission_error(declare, constant, true))]) :-
+    z3_reset,
+    z3_declare_datatype(bad, [true, other(a:int)]).
 
 test(reserved_constructor_with_fields, [error(permission_error(declare, function, algebraic))]) :-
     z3_reset,

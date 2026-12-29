@@ -17,6 +17,7 @@
               z3_datatype_declarations_assoc/2,
               add_datatype_declarations/3,
               check_constant_names/1,
+              uses_sort/2,
               z3_expand_term/2                 % +formula, -formula   Transforms terms before giving them to the C API
           ]).
 
@@ -27,6 +28,7 @@ Utilities shared by z3.pl and stateful_repl.pl
 */
 
 :- use_module(library(assoc)).
+:- use_module(library(occurs), [sub_term/2]).
 
 :- use_module(z3_swi_foreign).
 
@@ -258,6 +260,17 @@ z3_datatype_declarations_assoc(H, Map) :-
 add_datatype_declarations(H, Map0, Map) :-
     z3_datatype_declarations(H, Ds),
     foldl([Key:Type, M0, M]>>put_assoc(Key, M0, Type, M), Ds, Map0, Map).
+
+%! uses_sort(+Term, +Name) is semidet.
+%  True if the sort Name occurs in one of the annotations (`_:Sort`) in Term, formulas or datatype constructors, or in
+%  a `const_array(Sort, _)`.
+uses_sort(Term, Name) :-
+    sub_term(T, Term),
+    nonvar(T),
+    ( T = _:Sorts ; T = const_array(Sorts, _) ),
+    sub_term(S, Sorts),
+    S == Name,
+    !.
 
 %! check_constant_names(+Names) is det.
 %  Raises a `permission_error` if one of Names, for new constants or enumeration values, is a built-in constant

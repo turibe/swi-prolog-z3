@@ -454,11 +454,11 @@ typecheck(T, Type, Envin, Envout) :- compound(T), compound_name_arguments(T, con
                                      Type = bv(Width),
                                      concat_args(Args, Widths, Envin, Envout),
                                      widths_sum(Widths, Width).
-typecheck(T, Type, Envin, Envout) :- functor(T, mk_numeral, N), !,
+typecheck(T, Type, Envin, Envout) :- compound(T), functor(T, mk_numeral, N), !,
                                      N = 2,
                                      T = mk_numeral(String, Type),
                                      typecheck(String, string, Envin, Envout).
-typecheck(T, Type, Envin, Envout) :- functor(T, mk_unsigned_int64, N), !,
+typecheck(T, Type, Envin, Envout) :- compound(T), functor(T, mk_unsigned_int64, N), !,
                                      N = 2,
                                      T = mk_unsigned_int64(Integer, Type),
                                      typecheck(Integer, int, Envin, Envout).

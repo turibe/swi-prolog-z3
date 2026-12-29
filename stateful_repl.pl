@@ -67,6 +67,7 @@ only if it is consistent with the formulas added before; otherwise it fails and 
                   z3_new_handle/1,
                   z3_remove_declaration/3,
                   z3_check/2,
+                  z3_declare_datatypes/2,
                   z3_declare_enum/3,
                   z3_datatypes/2,
                   z3_reason_unknown/2,
@@ -85,7 +86,8 @@ only if it is consistent with the formulas added before; otherwise it fails and 
                   remove_type_annotations/2,
                   z3_expand_term/2,
                   add_datatype_declarations/3,
-                  check_constant_names/1
+                  check_constant_names/1,
+                  uses_sort/2
               ]).
 
 :- use_module(type_inference, [
@@ -98,8 +100,7 @@ only if it is consistent with the formulas added before; otherwise it fails and 
                   z3_unsat_core/2,
                   z3_explain/2,
                   z3_relax/2,
-                  z3_optimize/2,
-                  z3_smtlib2_formulas/2
+                  z3_optimize/2
               ]).
 
 :- use_module(library(assoc)).
@@ -286,12 +287,11 @@ declare_enum(Name, Values) :-
 sort_in_use(Name) :-
     get_type_map(Map),
     assoc_to_values(Map, Types),
-    get_recorded_formulas(Formulas),
-    (   Sorts = Types
-    ;   sub_term(T, Formulas), nonvar(T), ( T = _:Sorts ; T = const_array(Sorts, _) )
-    ),
-    sub_term(S, Sorts), S == Name,
-    !.
+    (   sub_term(S, Types), S == Name
+    ->  true
+    ;   get_recorded_formulas(Formulas),
+        uses_sort(Formulas, Name)
+    ).
 
 %! asserted(-List) is det.
 %  List is the formulas added so far, in the order added.
@@ -485,10 +485,22 @@ smtlib2(String) :-
 %! add_smtlib2(+String) is semidet.
 %  Adds the assertions of String, an SMT-LIB2 script that declares what it uses, one at a time, as
 %  add/1 does (see z3_smtlib2_formulas/2). Fails at the first one that is inconsistent with the
-%  formulas added so far, or ill-typed; those before it stay added.
+%  formulas added so far, or ill-typed; those before it stay added. The script's datatypes are declared
+%  first, unless they already are, and like those of declare_enum/2 are kept until reset/0. Raises a
+%  `permission_error` if the formulas so far use the name of one as an uninterpreted sort.
 add_smtlib2(String) :-
-    % in a solver of its own, since this declares the script's datatypes in z3.pl:
-    z3:findall_in_new_solver(0, Fs, stateful_repl:z3_smtlib2_formulas(String, Fs), [Formulas]),
+    z3:smtlib2_script(String, Formulas, Datatypes),
+    get_repl_handle(H),
+    z3:missing_datatypes(H, Formulas, Datatypes, Groups),
+    forall(( member(Group, Groups), member(Name-_, Group) ),
+           (   sort_in_use(Name)
+           ->  permission_error(declare, datatype, Name)
+           ;   true
+           )),
+    maplist(z3_declare_datatypes(H), Groups),
+    get_type_map(Map0),
+    add_datatype_declarations(H, Map0, Map),
+    set_type_map(Map),
     maplist(add, Formulas).
 
 %! show_status
@@ -793,6 +805,33 @@ test(smtlib2_round_trip) :-
     formulas(L),
     assertion(length(L, 3)),
     assertion(implied(r > 1.5)).
+
+% The script's datatypes used to be lost, so their constructors became uninterpreted constants.
+test(add_smtlib2_datatypes) :-
+    reset,
+    Declarations = "(declare-datatypes ((shade 0)) (((light) (dark)))) (declare-datatypes ((p 0)) (((mkp (sh shade) (n Int)))))
+                    (declare-const s shade) (declare-const q p) ",
+    string_concat(Declarations, "(assert (= light dark))", Bad),
+    assertion(\+ add_smtlib2(Bad)),
+    string_concat(Declarations, "(assert (= q (mkp s 3))) (assert (not (= s light)))", Good),
+    assertion(add_smtlib2(Good)),
+    assertion(implied(s = dark)),
+    assertion(implied(q = mkp(dark, 3))),
+    assertion(implied(n(q) = 3)),
+    smtlib2(S),
+    reset,
+    add_smtlib2(S),
+    assertion(implied(sh(q) = dark)).
+
+test(add_smtlib2_datatype_sort_in_use, [error(permission_error(declare, datatype, shade))]) :-
+    reset,
+    add(a:shade = b),
+    add_smtlib2("(declare-datatypes ((shade 0)) (((light) (dark)))) (declare-const s shade) (assert (= s dark))").
+
+test(add_smtlib2_sort_named_as_datatype, [error(permission_error(declare, sort, shade))]) :-
+    reset,
+    declare_enum(shade, [light, dark]),
+    add_smtlib2("(declare-sort shade 0) (declare-const s shade) (assert (= s s))").
 
 test(add_smtlib2_inconsistent, [fail]) :-
     reset,
