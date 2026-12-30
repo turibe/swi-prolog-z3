@@ -860,8 +860,8 @@ label_constants(Vars, Constants) :-
 %  String is the formulas pushed so far, as an SMT-LIB2 benchmark: the declarations they need, then
 %  the `assert`s (see z3_solver_smtlib2/2 in z3_swi_foreign). Other SMT solvers can read it.
 %  Raises `domain_error(unambiguous_smtlib2_name, Name)` if a constant, or a datatype's value or test, called
-%  Name is used together with something else of that name, such as a function or a field: Z3 keeps them
-%  apart, but could not read the text back.
+%  Name is used together with something else of that name, such as a function or a field, or if any of these is
+%  used where a quantifier binds its name: Z3 keeps them apart, but could not read the text back.
 z3_smtlib2(String) :-
     resolve_solver_depth(_),            % drop formulas undone by backtracking
     get_global_handle(H),

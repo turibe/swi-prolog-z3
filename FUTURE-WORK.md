@@ -326,7 +326,8 @@ makes the same check, and raises a `permission_error`, except for constructors w
 
 A constant can have the same name as a function, or as a field or constructor of a datatype. Z3 keeps them apart, but
 cannot read them back in SMT-LIB2 text, and the `z3` command then goes on without that assertion, so its answer can be a
-wrong `sat`. `z3_smtlib2/1` now raises a `domain_error` with the name instead of writing such text:
+wrong `sat`. The same happens with anything used inside a quantifier that has a variable of the same name, as in
+`forall([f:int], f > f(3))`. `z3_smtlib2/1` now raises a `domain_error` with the name instead of writing such text:
 
 ```prolog
 ?- z3_push(f:int = f(3):int), z3_smtlib2(S).
@@ -337,7 +338,7 @@ Two things are left:
 
 - Exporting these formulas too. Z3 reads the constant if it is written as `(as f Int)`, but the text comes from
   `Z3_solver_to_string`, which does not do that. So `z3_smtlib2/1` would have to rename the constants, with
-  `Z3_substitute`, for example. `examples/web/program.pl` does so for the laptop.
+  `Z3_substitute`, for example, or the quantifiers' variables. `examples/web/program.pl` does so for the laptop.
 - A function with the name and arguments of one of SMT-LIB2's own, as in `abs(1):int = 2`. Z3 cannot read that back
   either, and there is no error yet.
 
