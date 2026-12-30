@@ -6,7 +6,7 @@
 %% It reads questions, one JSON object per line, such as
 %%     {"op":"laptop", "goal":"cheapest", "choices":[{"id":"cpu", "value":"fast"}]}
 %% and answers each with a line that starts with RESULT, and then has a JSON object. The questions are about the
-%% products and policies of ../configurator.pl and ../access_policy.pl, and use their predicates.
+%% products, policies and clues of ../configurator.pl, ../access_policy.pl and ../einstein.pl, and use their predicates.
 
 :- module(web_worker, [
               worker/0,           % reads questions and writes answers until the end of the input
@@ -23,7 +23,9 @@
 :- use_module('../../z3_regex').
 :- use_module('../configurator', []).
 :- use_module('../access_policy', []).
+:- use_module('../einstein', []).
 :- use_module(program).
+:- use_module(count).
 
 :- discontiguous answer/3.
 
@@ -451,6 +453,84 @@ decimal(Text, N) :-
     forall(sub_string(Text, _, 1, _, C), char_type(C, digit(_))),
     number_string(N, Text).
 
+%% ---------------------------------------- The puzzle -------------------------------------------------
+
+answer("clues", _, _{clues: Texts}) :- findall(T, clue_text(T), Texts).
+
+% The clues of einstein:clues/1 in words, in the same order.
+clue_text("The Brit lives in the red house.").
+clue_text("The Swede keeps dogs.").
+clue_text("The Dane drinks tea.").
+clue_text("The green house is just to the left of the white house.").
+clue_text("Whoever smokes Pall Mall keeps birds.").
+clue_text("Whoever lives in the yellow house smokes Dunhill.").
+clue_text("Whoever lives in the green house drinks coffee.").
+clue_text("Milk is drunk in the middle house.").
+clue_text("The Norwegian lives in the first house.").
+clue_text("Whoever smokes Blends lives next to the one with cats.").
+clue_text("Whoever keeps horses lives next to the one who smokes Dunhill.").
+clue_text("Whoever smokes BlueMaster drinks beer.").
+clue_text("The German smokes Prince.").
+clue_text("The Norwegian lives next to the blue house.").
+clue_text("Whoever smokes Blends lives next to the one who drinks water.").
+
+% The clues are numbers, from 0. houses has the values that each house has in some solution, by sort, fish the people who
+% keep the fish in some solution, count the number of solutions, and implied the other clues that follow from these.
+answer("puzzle", Question, _{count: Count, houses: Houses, fish: Fish, implied: Implied, source: Source}) :-
+    einstein:clues(All),
+    findall(I, ( nth0(I, All, _), memberchk(I, Question.clues) ), Numbers),
+    maplist([I, Clue]>>nth0(I, All, Clue), Numbers, Clues),
+    count_solutions(Clues, Count),
+    findall(I, ( nth0(I, All, Clue), \+ memberchk(I, Numbers), count_solutions([Clue|Clues], Count) ), Implied),
+    einstein:declare_sorts,
+    einstein:rules(Rules),
+    append(Rules, Clues, Abbreviated),
+    maplist(einstein:expand, Abbreviated, Formulas),
+    maplist(z3_push, Formulas),
+    findall(Place, place(Place), Places),
+    possible_places(Places, Possible),
+    findall(House, ( between(1, 5, H), house_dict(H, Possible, House) ), Houses),
+    einstein:people(People),
+    include([Person]>>memberchk(place(fish, Person, _, _), Possible), People, Fish),
+    puzzle_source(Numbers, Source).
+
+house_dict(H, Possible, House) :-
+    findall(Sort-Values,
+            ( member(Sort, [color, person, drink, smoke, pet]),
+              findall(V, member(place(Sort, V, _, H), Possible), Values) ),
+            Pairs),
+    dict_pairs(House, _, Pairs).
+
+% place(-Place): Place is place(Sort, Value, Term, Result), something that can be true in a solution: Term = Result.
+place(place(person, Person, house(Person), H)) :-
+    einstein:people(People), member(Person, People), between(1, 5, H).
+place(place(Sort, Value, house(Owner), H)) :-
+    einstein:attribute(Sort, Function, Values), member(Value, Values), Owner =.. [Function, Value], between(1, 5, H).
+place(place(fish, Person, keeper(fish), Person)) :-
+    einstein:people(People), member(Person, People).
+
+% possible_places(+Places, -Possible): those that are true in some solution. Each solution settles many of them, and in the
+% end there is a proof that the rest are impossible, so this takes far fewer checks than there are Places.
+possible_places(Places, Possible) :-
+    findall(F, ( member(place(_, _, Term, Result), Places), F = (Term = Result) ), Formulas),
+    foldl([F, F0, F0 or F]>>true, Formulas, false, Any),
+    findall(Status-True, ( time_left -> z3_push(Any, Status), true_places(Status, Places, True) ; Status = l_undef ), Answers),
+    (   Answers = [l_true-True]
+    ->  exclude([P]>>memberchk(P, True), Places, Rest),
+        possible_places(Rest, Possible0),
+        append(True, Possible0, Possible)
+    ;   Answers = [l_false-_]
+    ->  Possible = []
+    ;   throw(undecided)
+    ).
+
+true_places(l_true, Places, True) :- !,
+    findall(Term, member(place(_, _, Term, _), Places), Terms),
+    time_left,
+    z3_eval(Terms, true, Results),
+    findall(P, ( nth1(I, Places, P), P = place(_, _, _, Result), nth1(I, Results, Result) ), True).
+true_places(_, _, []).
+
 %% ---------------------------------------- Tests ------------------------------------------------------
 
 :- begin_tests(web_worker).
@@ -602,6 +682,60 @@ test(bad_rule, [forall(member(Key-Value-Field, [path-"/a(b"-"path", from-"10.0.0
     assertion(\+ sub_string(A.error, _, _, _, "_")),     % a message, not the name of an error
     assertion(A.field == Field).
 
+puzzle(Clues, Answer) :- reply(_{op: "puzzle", clues: Clues}, Answer).
+
+test(clues_in_words, N == N1) :-
+    reply(_{op: "clues"}, A),
+    length(A.clues, N),
+    einstein:clues(Clues),
+    length(Clues, N1).
+
+test(puzzle_without_clues) :-
+    puzzle([], A),
+    assertion(A.count =:= 120 ** 5),
+    forall(( member(H, A.houses), member(Sort, [color, person, drink, smoke, pet]) ),
+           ( get_dict(Sort, H, Values), assertion(length(Values, 5)) )),
+    assertion(length(A.fish, 5)),
+    assertion(A.implied == []).
+
+test(puzzle_solved) :-
+    numlist(0, 13, Clues),
+    puzzle(Clues, A),
+    assertion(A.count == 1),
+    assertion(A.fish == [german]),
+    assertion(A.implied == [14]),                        % the last clue is not needed
+    A.houses = [First|_],
+    assertion(First = _{color: [yellow], person: [norwegian], drink: [water], smoke: [dunhill], pet: [cats]}).
+
+test(puzzle_one_clue) :-                                 % the first house is not the white one, nor the last one the green one
+    puzzle([3], A),
+    A.houses = [First, _, _, _, Last],
+    assertion(\+ memberchk(white, First.color)),
+    assertion(\+ memberchk(green, Last.color)),
+    assertion(length(First.color, 4)).
+
+% The count is made in Prolog, so compare it with the solutions that Z3 finds.
+test(count_solutions, [forall(member(Without, [[], [1], [12, 13], [2, 4, 14], [9, 10]]))]) :-
+    findall(I, ( between(0, 14, I), \+ memberchk(I, Without) ), Numbers),
+    puzzle(Numbers, A),
+    fresh_solver,
+    einstein:clues(All),
+    findall(C, ( member(I, Numbers), nth0(I, All, C) ), Clues),
+    findall(Vars, all_solutions(Clues, Vars), Solutions),
+    length(Solutions, N),
+    assertion(A.count == N).
+
+all_solutions(Clues, Vars) :-
+    einstein:declare_sorts,
+    einstein:rules(Rules),
+    append(Rules, Clues, Abbreviated),
+    maplist(einstein:expand, Abbreviated, Formulas),
+    maplist(z3_push, Formulas),
+    findall(Term, place(place(_, _, Term, 1)), Terms),   % the house of each value
+    length(Terms, 25),
+    maplist([Term, V]>>z3_push(V:int = Term), Terms, Vars),
+    z3_label(Vars).
+
 % The programs in the answers give the same results as the answers.
 
 run_program(Program, Output) :-
@@ -641,6 +775,15 @@ test(program_laptop, [forall(member(Goal-Choices, ["cheapest"-[], "lightest"-["s
     assertion(sub_string(Result, 0, _, _, "sat")),
     format(string(SmtPrice), "~w)", [A.laptop.price]),
     assertion(contains(Result, SmtPrice)).
+
+test(program_puzzle, [forall(member(Clues-Output, [[]-"There are other solutions", [0, 3, 9]-"There are other solutions",
+                                                    [0,1,2,3,4,5,6,7,8,9,10,11,12,13]-"This is the only solution"]))]) :-
+    puzzle(Clues, A),
+    run_program(A.source.prolog, Printed),
+    assertion(contains(Printed, "house 5: ")),
+    assertion(contains(Printed, Output)),
+    z3_eval_smtlib2(A.source.smtlib, Result),
+    assertion(sub_string(Result, 0, _, _, "sat")).
 
 test(rule_names, Names == [rule_new_1, rule_number_1, rule_number_2]) :-
     findall(N, ( nth0(I, [_{name: "new 1"}, _{name: "x) :- halt."}, _{}], D), rule_name(D, I, N) ), Names).

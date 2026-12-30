@@ -6,13 +6,15 @@
 :- module(web_program, [
               policy_formulas/4,       % policy_formulas(+NamedRules, +Never, -Definitions, -Question)
               policy_source/5,         % policy_source(+NamedRules, +Never, +Found, +Tidy, -Source)
-              laptop_source/4          % laptop_source(+Wishes, +Kept, +Goal-Objectives, -Source)
+              laptop_source/4,         % laptop_source(+Wishes, +Kept, +Goal-Objectives, -Source)
+              puzzle_source/2          % puzzle_source(+Numbers, -Source): of the clues, from 0
           ]).
 
 :- use_module('../../z3').
 :- use_module('../../z3_regex').
 :- use_module('../configurator', []).
 :- use_module('../access_policy', []).
+:- use_module('../einstein', []).
 
 %% ---------------------------------------- The policy -------------------------------------------------
 
@@ -199,6 +201,47 @@ smtlib_goal("equipped", "(assert-soft (= (screen the_laptop) oled) :weight 3)
 (assert-soft ((_ is discrete) (graphics the_laptop)) :weight 2)
 (assert-soft modem :weight 1)
 (minimize price)\n").
+
+%% ---------------------------------------- The puzzle -------------------------------------------------
+
+% The solver has the formulas of the puzzle.
+puzzle_source(Numbers, _{prolog: Prolog, smtlib: SMTLIB}) :-
+    with_output_to(string(Prolog), write_puzzle(Numbers)),
+    z3_smtlib2(Formulas),
+    format(string(SMTLIB), "~s~n(check-sat)~n(get-model)~n", [Formulas]).
+
+write_puzzle(Numbers) :-
+    einstein:people(People),
+    einstein:rules(Rules),
+    einstein:clues(Clues),
+    write_start,
+    write_call("    ", z3_declare_enum(person, People), ",\n"),
+    forall(einstein:attribute(Sort, _, Values), write_call("    ", z3_declare_enum(Sort, Values), ",\n")),
+    format("~n    % Everything has a different owner, and everyone has a different house, from 1 to 5.~n"),
+    maplist(write_expanded, Rules),
+    (   Numbers == []
+    ->  true
+    ;   format("~n    % The clues.~n"),
+        forall(( member(I, Numbers), nth0(I, Clues, Clue) ), write_expanded(Clue))
+    ),
+    findall(Term, ( member(P, People), Term = house(P) ), Houses),
+    findall(Term, ( einstein:attribute(_, F, Values), member(V, Values), Owner =.. [F, V], Term = house(Owner) ), Others),
+    append(Houses, Others, Terms),
+    format("~n    % A solution: the house of each person and thing.~n"),
+    write_call("    ", '$VAR'('Terms') = Terms, ",\n"),
+    write("    z3_eval(Terms, true, Houses),
+    forall(between(1, 5, H),
+           ( findall(Name, ( nth1(I, Houses, H), nth1(I, Terms, house(T)), ( T =.. [_, Name] -> true ; Name = T ) ), Names),
+             format(\"house ~w: ~w~n\", [H, Names]) )),
+    findall(Term = House, ( nth1(I, Terms, Term), nth1(I, Houses, House) ), [Equation|Equations]),
+    foldl([E, All0, All0 and E]>>true, Equations, Equation, Solution),
+    (   z3_is_implied(Solution)
+    ->  writeln(\"This is the only solution\")
+    ;   writeln(\"There are other solutions\")
+    ).
+").
+
+write_expanded(Abbreviation) :- einstein:expand(Abbreviation, Formula), write_push(Formula).
 
 %% ---------------------------------------- Writing Prolog ---------------------------------------------
 
