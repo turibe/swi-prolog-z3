@@ -3,7 +3,7 @@
 
 %% Web pages for two of the examples, configurator.pl and access_policy.pl, that ask Z3 again after each change. Run
 %%     ./examples/web.pl
-%% and open http://localhost:8080/ in a browser. For another port, give its number: ./examples/web.pl 8081
+%% and open http://127.0.0.1:8080/ in a browser. For another port, give its number: ./examples/web.pl 8081
 %% Ctrl-C stops the server.
 %%
 %% The server only accepts connections from this computer. The pages are in web/, with web/worker.pl, which has the
@@ -44,8 +44,16 @@ main :-
     ),
     catch(serve(Port), error(socket_error(eaddrinuse, _), _),
           ( format(user_error, "Port ~d is in use. Give another one, such as: web.pl ~d~n", [Port, 8765]), halt(1) )),
-    format("Open http://localhost:~d/ in a browser. Ctrl-C stops the server.~n", [Port]),
-    catch(thread_get_message(stop), _, true),             % wait for Ctrl-C
+    on_signal(int, _, quit),
+    on_signal(term, _, quit),
+    % Not localhost: that can also be ::1, where another program can have the same port.
+    format("Open http://127.0.0.1:~d/ in a browser. Ctrl-C stops the server.~n", [Port]),
+    thread_get_message(stop).                             % wait for a signal
+
+% If Z3 is stuck, the worker does not notice that the server is gone, so stop it first.
+quit(_Signal) :-
+    asserta(quitting),
+    stop_worker,
     halt.
 
 serve(Port) :-
@@ -78,7 +86,9 @@ ask(Request) :-
 
 %% ---------------------------------------- The worker process -----------------------------------------
 
-:- dynamic worker/3.              % worker(Pid, In, Out)
+:- dynamic
+    worker/3,                     % worker(Pid, In, Out)
+    quitting/0.                   % no new workers
 
 % The most that a question can take, in seconds. Each check by Z3 has a shorter limit (in web/worker.pl), and questions
 % have several.
@@ -87,8 +97,8 @@ time_limit(10).
 ask_worker(Question, Answer) :- with_mutex(web_worker, ask_worker_(Question, Answer)).
 
 ask_worker_(Question, Answer) :-
-    get_worker(In, Out),
-    (   catch(( format(In, "~s~n", [Question]), flush_output(In), time_limit(Seconds), get_time(Now),
+    (   get_worker(In, Out),
+        catch(( format(In, "~s~n", [Question]), flush_output(In), time_limit(Seconds), get_time(Now),
                 Deadline is Now + Seconds, read_answer(Out, Deadline, Answer0) ),
               _, fail)
     ->  Answer = Answer0
@@ -109,6 +119,7 @@ read_answer(Out, Deadline, Answer) :-
 
 get_worker(In, Out) :- worker(_, In, Out), !.
 get_worker(In, Out) :-
+    \+ quitting,
     current_prolog_flag(executable, Swipl),
     absolute_file_name(web_examples('web/worker.pl'), File, [access(read)]),
     process_create(Swipl, ['-q', '-g', worker, '-t', halt, File],
@@ -135,12 +146,12 @@ stop :- retract(port(Port)), http_stop_server(Port, []), stop_worker.
 
 get(Path, Text) :-
     port(Port),
-    format(atom(URL), "http://localhost:~w~w", [Port, Path]),
+    format(atom(URL), "http://127.0.0.1:~w~w", [Port, Path]),
     http_get(URL, Text, [to(string)]).
 
 post(Question, Answer) :-
     port(Port),
-    format(atom(URL), "http://localhost:~w/ask", [Port]),
+    format(atom(URL), "http://127.0.0.1:~w/ask", [Port]),
     http_post(URL, string('application/json', Question), Answer, [to(string)]).
 
 test(pages, [forall(member(Path-Part, ['/'-"/laptop", '/laptop'-"laptop.js", '/policy'-"policy.js",
@@ -165,5 +176,14 @@ test(worker_starts_again) :-
     post("{\"op\": \"policies\"}", Again),
     assertion(once(sub_string(Answer, _, _, _, "payroll"))),
     assertion(once(sub_string(Again, _, _, _, "payroll"))).
+
+% As when Z3 is stuck: a process that is stopped does not notice that its input ends.
+test(stop_stuck_worker) :-
+    post("{\"op\": \"policies\"}", _),
+    worker(Pid, _, _),
+    process_kill(Pid, stop),
+    stop_worker,
+    assertion(\+ worker(_, _, _)),
+    assertion(catch(( process_kill(Pid, 0), fail ), _, true)).
 
 :- end_tests(web_examples).

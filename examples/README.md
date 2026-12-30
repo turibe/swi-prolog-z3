@@ -148,7 +148,7 @@ choices and the rules, and Z3 answers again after each change:
 ./examples/web.pl
 ```
 
-Then open <http://localhost:8080/>. For another port, give its number, as in `./examples/web.pl 8081`. Ctrl-C stops the
+Then open <http://127.0.0.1:8080/>. For another port, give its number, as in `./examples/web.pl 8081`. Ctrl-C stops the
 server, which only accepts connections from the same computer. The pages and their questions to Z3 are in [`web/`](web);
 Z3 runs in a process of its own, which the server replaces if a question gets it stuck. The tests are
 `web_examples`, for the server, and `web_worker`, for the questions:

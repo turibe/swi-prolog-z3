@@ -61,6 +61,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: .4rem; }
 .conflict { background: var(--alert-pale); border-left: 6px solid var(--alert); padding: .9rem 1.1rem; margin-bottom: 1rem; }
 .conflict p { margin-bottom: .5rem; }
 .conflict button { border-color: var(--alert); color: var(--alert); }
+.stale #drawing, .stale .summary, .stale .conflict { opacity: .45; transition: opacity .1s .2s; }
 .summary { margin: .75rem 0 0; }
 .laptop { display: block; width: 100%; max-height: 66vh; margin-top: 1rem; }
 .lid { fill: var(--ink); }

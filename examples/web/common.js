@@ -21,13 +21,14 @@ function fill(element, attributes, children) {
 
 const byId = id => document.getElementById(id);
 
-// asker(show) gives a function that asks a question, and calls show with the answer. While one question is being answered,
-// only the last of the new ones waits, so that the answers keep up with someone typing.
-function asker(show) {
-  let busy = false, next = null, timer = null;
+// asker(show, wait) gives a function that asks a question, calls wait at once, and show with the answer. While one question
+// is being answered, only the last of the new ones waits, and only the answer to the last question is shown: the others are
+// about something that has changed since.
+function asker(show, wait = () => {}) {
+  let busy = false, next = null, timer = null, last = 0;
   async function send() {
     if (busy || !next) return;
-    const question = next;
+    const {question, number} = next;
     next = null;
     busy = true;
     let answer;
@@ -40,12 +41,20 @@ function asker(show) {
       answer = {error: "The server does not answer. Is examples/web.pl still running?"};
     }
     busy = false;
-    if (next) send(); else show(answer);
+    if (next) send(); else if (number === last) show(answer);
   }
   return function ask(question, delay = 0) {
+    const number = ++last;
     clearTimeout(timer);
-    timer = setTimeout(() => { next = question; send(); }, delay);
+    timer = setTimeout(() => { next = {question, number}; send(); }, delay);
+    wait();
   };
+}
+
+function showChecking() {
+  const status = byId("status");
+  status.classList.remove("error");
+  status.textContent = "Checking…";
 }
 
 function showStatus(answer) {

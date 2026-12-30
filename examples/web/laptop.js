@@ -20,7 +20,8 @@ let chosen = [];                          // [{id, value}], the oldest first
 let goal = "cheapest";
 const buttons = [];                       // [{id, value, button}]
 
-const ask = asker(show);
+const result = document.querySelector(".result");
+const ask = asker(show, () => { result.classList.add("stale"); showChecking(); });
 const update = delay => ask({op: "laptop", goal, choices: [...chosen].reverse()}, delay);
 
 const isChosen = (id, value) => chosen.some(c => c.id === id && c.value === value);
@@ -34,9 +35,24 @@ function choose(id, value, delay) {
 
 function drop(ids) {
   chosen = chosen.filter(c => !ids.includes(c.id));
-  for (const limit of limits) if (ids.includes(limit.id)) byId(limit.id).value = "";
+  for (const limit of limits) {
+    if (ids.includes(limit.id)) {
+      byId(limit.id).value = "";
+      checkLimit(byId(limit.id));
+    }
+  }
   mark();
   update();
+}
+
+// The number in the field of a limit, or null if there is none. For text that is not a number, which some browsers allow,
+// the field's value is empty, as if nothing had been typed.
+function checkLimit(input) {
+  const value = Number(input.value);
+  const wrong = input.validity.badInput || value < 0 || value > 100000;
+  input.classList.toggle("invalid", wrong);
+  byId(input.id + "-error").hidden = !wrong;
+  return wrong || input.value === "" ? null : value;
 }
 
 function mark() {
@@ -70,10 +86,10 @@ function build() {
     group("Extras, in two slots", extras.map(([id, label]) => optionButton(id, true, label))),
     el("fieldset", {}, el("legend", {}, "Limits"), limits.map(l =>
       el("label", {class: "limit"}, l.before, " ",
-         el("input", {id: l.id, type: "number", min: 0, step: "any", oninput: e => {
-           const text = e.target.value;
-           choose(l.id, text === "" ? null : Number(text), 250);
-         }}), " ", l.after))));
+         el("input", {id: l.id, type: "number", min: 0, max: 100000, step: "any", "aria-describedby": l.id + "-error",
+                      oninput: e => choose(l.id, checkLimit(e.target), 250)}), " ", l.after,
+         el("span", {id: l.id + "-error", class: "field-error", hidden: true},
+            "Write this limit as a plain number, such as 1200. Until then, it is not used.")))));
   byId("goals").append(el("span", {}, "Make the rest"), ...goals.map(([value, label]) =>
     el("button", {type: "button", class: "option", id: "goal-" + value, onclick: () => { goal = value; mark(); update(); }},
        label)));
@@ -84,6 +100,7 @@ function build() {
 function show(answer) {
   showStatus(answer);
   if (answer.error) return;
+  result.classList.remove("stale");
   for (const {id, value, button} of buttons) {
     const available = answer.options.find(o => o.id === id && o.value === value).available;
     button.classList.toggle("unavailable", !available);

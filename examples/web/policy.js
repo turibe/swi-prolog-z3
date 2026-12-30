@@ -17,11 +17,14 @@ let added = 0;
 const copy = value => JSON.parse(JSON.stringify(value));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-const askPolicy = asker(showPolicy), askRequest = asker(showRequest);
+const askPolicy = asker(showPolicy, policyChecking), askRequest = asker(showRequest, requestChecking);
 
-function changed(delay = 250) {
-  askPolicy({op: "policy", rules, original, never}, delay);
-  askRequest({op: "request", rules, request}, delay);
+const policyChanged = (delay = 250) => askPolicy({op: "policy", rules, original, never}, delay);
+const requestChanged = (delay = 250) => askRequest({op: "request", rules, request}, delay);
+
+function changed(delay) {
+  policyChanged(delay);
+  requestChanged(delay);
 }
 
 // ------------------------------------------ Editing
@@ -109,12 +112,12 @@ function showRequestForm() {
              request.who = departments.includes(v) ? {kind: "employee", department: v}
                          : v === "service" ? {kind: "service", name: "backup-7"} : {kind: "anonymous"};
              showRequestForm();
-             changed(0);
+             requestChanged(0);
            }),
-    who.kind === "service" && textInput("Name of the service", "who", who.name, v => { who.name = v; changed(); }),
-    select("Action", actions.map(a => [a, "wants to " + a]), request.action, v => { request.action = v; changed(0); }),
-    textInput("Path", "path", request.path, v => { request.path = v; changed(); }),
-    el("span", {class: "from"}, "from ", textInput("Address", "ip", request.ip, v => { request.ip = v; changed(); }))
+    who.kind === "service" && textInput("Name of the service", "who", who.name, v => { who.name = v; requestChanged(); }),
+    select("Action", actions.map(a => [a, "wants to " + a]), request.action, v => { request.action = v; requestChanged(0); }),
+    textInput("Path", "path", request.path, v => { request.path = v; requestChanged(); }),
+    el("span", {class: "from"}, "from ", textInput("Address", "ip", request.ip, v => { request.ip = v; requestChanged(); }))
   ].filter(Boolean));
 }
 
@@ -152,12 +155,29 @@ function showError(answer, place) {
   return true;
 }
 
+// An answer about the old rules must not stay next to the new ones.
+function policyChecking() {
+  showChecking();
+  byId("verdict").className = "verdict";
+  byId("verdict").replaceChildren(el("p", {}, "Checking…"));
+  byId("compared").replaceChildren(el("p", {}, "Checking…"));
+  clearMarks();
+}
+
+function requestChecking() {
+  byId("tried").className = "";
+  byId("tried").replaceChildren(el("p", {}, "Checking…"));
+}
+
+function clearMarks() {
+  rows.forEach(row => { row.querySelector(".note").textContent = ""; row.classList.remove("culprit"); });
+}
+
 function showPolicy(answer) {
   clearErrors(byId("never"));
   clearErrors(byId("rules"));
   showStatus(answer);
   const verdict = byId("verdict"), compared = byId("compared");
-  rows.forEach(row => { row.querySelector(".note").textContent = ""; row.classList.remove("culprit"); });
   if (answer.error) {
     const marked = showError(answer, answer.rule === "never" ? byId("never") : rows[answer.rule]);
     if (marked) byId("status").textContent = "";
@@ -236,8 +256,8 @@ function start(answer) {
   if (answer.error) { showStatus(answer); return; }
   original = answer.first;
   fixed = answer.fixed;
-  byId("never").append(whoEditor(never, changed), el("span", {}, "can"), actionsEditor(never, changed), pathEditor(never, changed),
-                       el("span", {class: "from"}, "from ", fromEditor(never, changed)));
+  byId("never").append(whoEditor(never, policyChanged), el("span", {}, "can"), actionsEditor(never, policyChanged),
+                       pathEditor(never, policyChanged), el("span", {class: "from"}, "from ", fromEditor(never, policyChanged)));
   showRequestForm();
   byId("add").addEventListener("click", () => {
     added += 1;
