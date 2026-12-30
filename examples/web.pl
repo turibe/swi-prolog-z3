@@ -1,8 +1,8 @@
 #!/usr/bin/env -S swipl -q
 %%% -*- Mode: Prolog; Module: web_examples; -*-
 
-%% Web pages for three of the examples, configurator.pl, access_policy.pl and einstein.pl, that ask Z3 again after each
-%% change. Run
+%% Web pages for four of the examples, configurator.pl, access_policy.pl, einstein.pl and sudoku.pl, that ask Z3 again
+%% after each change. Run
 %%     ./examples/web.pl
 %% and open http://127.0.0.1:8080/ in a browser. For another port, give its number: ./examples/web.pl 8081
 %% Ctrl-C stops the server.
@@ -64,11 +64,13 @@ serve(Port) :-
 :- http_handler(root('laptop'), page('laptop.html'), []).
 :- http_handler(root('policy'), page('policy.html'), []).
 :- http_handler(root('puzzle'), page('puzzle.html'), []).
+:- http_handler(root('sudoku'), page('sudoku.html'), []).
 :- http_handler(root('style.css'), page('style.css'), []).
 :- http_handler(root('common.js'), page('common.js'), []).
 :- http_handler(root('laptop.js'), page('laptop.js'), []).
 :- http_handler(root('policy.js'), page('policy.js'), []).
 :- http_handler(root('puzzle.js'), page('puzzle.js'), []).
+:- http_handler(root('sudoku.js'), page('sudoku.js'), []).
 :- http_handler(root(ask), ask, [method(post)]).
 
 page(File, Request) :-
@@ -157,7 +159,7 @@ post(Question, Answer) :-
     format(atom(URL), "http://127.0.0.1:~w/ask", [Port]),
     http_post(URL, string('application/json', Question), Answer, [to(string)]).
 
-test(pages, [forall(member(Path-Part, ['/'-"/laptop", '/laptop'-"laptop.js", '/policy'-"policy.js", '/puzzle'-"puzzle.js",
+test(pages, [forall(member(Path-Part, ['/'-"/laptop", '/laptop'-"laptop.js", '/policy'-"policy.js", '/puzzle'-"puzzle.js", '/sudoku'-"sudoku.js",
                                        '/style.css'-"body", '/common.js'-"/ask"]))]) :-
     get(Path, Text),
     assertion(once(sub_string(Text, _, _, _, Part))).

@@ -6,7 +6,8 @@
 %% It reads questions, one JSON object per line, such as
 %%     {"op":"laptop", "goal":"cheapest", "choices":[{"id":"cpu", "value":"fast"}]}
 %% and answers each with a line that starts with RESULT, and then has a JSON object. The questions are about the
-%% products, policies and clues of ../configurator.pl, ../access_policy.pl and ../einstein.pl, and use their predicates.
+%% products, policies and puzzles of ../configurator.pl, ../access_policy.pl, ../einstein.pl and ../sudoku.pl, and use
+%% their predicates.
 
 :- module(web_worker, [
               worker/0,           % reads questions and writes answers until the end of the input
@@ -25,6 +26,7 @@
 :- use_module('../configurator', []).
 :- use_module('../access_policy', []).
 :- use_module('../einstein', []).
+:- use_module('../sudoku', []).
 :- use_module(program).
 :- use_module(count).
 
@@ -560,6 +562,159 @@ true_places(l_true, Places, True) :- !,
     findall(P, ( nth1(I, Places, P), P = place(_, _, _, Result), nth1(I, Results, Result) ), True).
 true_places(_, _, []).
 
+%% ---------------------------------------- The sudoku -------------------------------------------------
+
+answer("sudokus", _, _{puzzles: Puzzles}) :-
+    findall(_{name: Name, title: Title, rows: Rows}, ( sudoku_title(Name, Title), sudoku_examples:puzzle(Name, Rows) ), Puzzles).
+
+sudoku_title(classic, "The one in Wikipedia").
+sudoku_title(hardest, "The world's hardest").
+sudoku_title(impossible, "An impossible one").
+
+% rows has nine strings, as in sudoku_examples:puzzle/2. possible has the digits that each of the 81 cells has in some
+% solution, as a string such as "159". count is the number of solutions, or, if more is true, there are more than that.
+% If there is no solution, conflict has the clues (cells, from 0 to 80) of a minimal set that is impossible, or it is
+% null if there was not enough time to find it. If undecided is true, some of the digits in possible may be impossible.
+answer("sudoku", Question, Answer) :-
+    sudoku_rows(Question.rows, Puzzle),
+    sudoku_examples:clues(Puzzle, Clues),
+    sudoku_examples:declare_digits,
+    findall(A, sudoku_answer(Clues, A), [Answer0]),
+    sudoku_source(Puzzle, Clues, Source),
+    Answer = Answer0.put(source, Source).
+
+sudoku_rows(Rows, Rows) :-
+    (   is_list(Rows), maplist(string, Rows), catch(sudoku_examples:check_puzzle(Rows), error(_, _), fail)
+    ->  true
+    ;   throw(bad_input(null, "rows", "A sudoku has nine rows of nine cells, each with a digit or empty."))
+    ).
+
+% The clues go first, as in sudoku_examples:push_puzzle/1.
+sudoku_answer(Clues, Answer) :-
+    maplist(sudoku_place, Clues, Given),
+    maplist(z3_push, [true|Clues]),
+    sudoku_examples:rules(Rules),
+    ( time_left -> z3_push(Rules, Status) ; Status = l_undef ),
+    sudoku_answer(Status, Clues, Given, Answer).
+
+sudoku_answer(l_undef, _, _, _) :- throw(undecided).
+sudoku_answer(l_false, Clues, _, _{count: 0, more: false, possible: [], undecided: false, conflict: Conflict}) :-
+    sudoku_conflict(Clues, Conflict).
+sudoku_answer(l_true, _, Given, _{count: Count, more: More, possible: Possible, undecided: Undecided, conflict: []}) :-
+    (   time_left, sudoku_solution(First) -> true ; throw(undecided) ),
+    findall(D, ( between(1, 9, D), \+ memberchk(place(_, _, D, _), Given) ), Unused),
+    findall(P, open_place(Given, P), Open0),
+    exclude(in_solution(Unused, First), Open0, Open),
+    sweep(Open, Unused, [First], Solutions, Impossible, Undecided),
+    findall(Digits,
+            ( between(1, 81, I),
+              findall(D, ( ( member(place(I, _, D, _), Given) ; member(place(I, _, D, _), Open0) ),
+                           \+ memberchk(place(I, _, D, _), Impossible) ), Ds),
+              atomics_to_string(Ds, Digits) ),
+            Possible),
+    count_sudoku(Unused, Solutions, Count, More).
+
+% place(I, Cell, D, Value): cell number I, from 1 to 81, can have the digit D: Cell = Value.
+sudoku_place(Cell = Value, place(I, Cell, D, Value)) :-
+    sudoku_examples:clue_cell(Cell = Value, cell(R, C) = D),
+    I is (R - 1) * 9 + C.
+
+% The digits that are not in the same row, column or box as an equal clue. Z3 decides which of these are really possible.
+open_place(Given, place(I, Cell, D, Value)) :-
+    between(1, 81, I),
+    \+ memberchk(place(I, _, _, _), Given),
+    findall(D0, ( member(place(I0, _, D0, _), Given), same_group(I, I0) ), Taken),
+    between(1, 9, D),
+    \+ memberchk(D, Taken),
+    row_column(I, R, C),
+    sudoku_examples:cell(R, C, Cell),
+    sudoku_examples:digit_value(D, Value).
+
+row_column(I, R, C) :- R is (I - 1) // 9 + 1, C is (I - 1) mod 9 + 1.
+
+same_group(I, J) :-
+    row_column(I, R1, C1),
+    row_column(J, R2, C2),
+    (   R1 =:= R2 -> true
+    ;   C1 =:= C2 -> true
+    ;   (R1 - 1) // 3 =:= (R2 - 1) // 3, (C1 - 1) // 3 =:= (C2 - 1) // 3
+    ).
+
+% A solution is a term with the 81 digits.
+sudoku_solution(Solution) :-
+    sudoku_examples:model_rows(Rows),
+    append(Rows, Digits),
+    Solution =.. [solution|Digits].
+
+% The digits that are in no clue can be exchanged in any solution, which gives another one. So where one of them is
+% possible, they all are.
+in_solution(Unused, Solution, place(I, _, D, _)) :-
+    arg(I, Solution, D1),
+    (   D1 =:= D -> true ; memberchk(D, Unused), memberchk(D1, Unused) ).
+
+% sweep(+Places, +Unused, +Solutions0, -Solutions, -Impossible, -Undecided): asks for a solution with any of the Places,
+% until there are none. Undecided is true if there was not enough time for that; then Impossible is empty.
+sweep([], _, Solutions, Solutions, [], false) :- !.
+sweep(Places, Unused, Solutions0, Solutions, Impossible, Undecided) :-
+    findall(Cell = Value, member(place(_, Cell, _, Value), Places), Formulas),
+    foldl([F, F0, F0 or F]>>true, Formulas, false, Any),
+    next_solution(Any, Status, Solution),
+    (   Status == l_true
+    ->  exclude(in_solution(Unused, Solution), Places, Rest),
+        sweep(Rest, Unused, [Solution|Solutions0], Solutions, Impossible, Undecided)
+    ;   Solutions = Solutions0,
+        ( Status == l_false -> Impossible = Places, Undecided = false ; Impossible = [], Undecided = true )
+    ).
+
+% The formula is not left in the solver. Status is l_undef if there is no time to find the solution.
+next_solution(Formula, Status, Solution) :-
+    findall(S-X, ( time_left, z3_push(Formula, S), ( S == l_true -> time_left, sudoku_solution(X) ; true ) ), Found),
+    (   Found = [Status-Solution] -> true ; Status = l_undef ).
+
+% The Solutions are different, since each has a digit in a place where those before did not. More is true if there are more
+% than Count, which is at most 100. With five digits that are in no clue there are at least 120.
+count_sudoku(Unused, _, 100, true) :- length(Unused, N), N >= 5, !.
+count_sudoku(_, Solutions, Count, More) :-
+    length(Solutions, N),
+    maplist(different_solution, Solutions, Different),
+    count_more(Different, N, Count, More).
+
+count_more(_, N, 100, true) :- N > 100, !.
+count_more(Different, N, Count, More) :-
+    conjunction(Different, F),
+    ( time_left -> z3_push(F, Status) ; Status = l_undef ),
+    (   Status == l_true, time_left, sudoku_solution(Solution)
+    ->  N1 is N + 1,
+        different_solution(Solution, D),
+        count_more([D], N1, Count, More)
+    ;   Status == l_false
+    ->  Count = N, More = false
+    ;   Count is N - 1, More = true
+    ).
+
+different_solution(Solution, Different) :-
+    Solution =.. [_|Digits],
+    sudoku_examples:rows(Digits, Rows),
+    sudoku_examples:different_from(Rows, Different).
+
+% From a new solver, with the rules first. Z3 takes a second to solve those alone, but if it has not, z3_explain/3 takes
+% several times longer.
+sudoku_conflict(Clues, Conflict) :-
+    findall(Cells, find_conflict(Clues, Cells), Found),
+    ( Found = [Conflict] -> true ; Conflict = null ).
+
+find_conflict(Clues, Cells) :-
+    z3_reset,
+    sudoku_examples:declare_digits,
+    catch(( in_time(sudoku_examples:push_rules), in_time(z3_explain(Clues, Core, yes)) ), undecided, fail),
+    findall(Cell, ( member(Clue, Core), sudoku_place(Clue, place(I, _, _, _)), Cell is I - 1 ), Cells).
+
+sudoku_source(Puzzle, Clues, Source) :-
+    z3_reset,
+    sudoku_examples:declare_digits,
+    sudoku_examples:rules(Rules),
+    findall(S, ( push_unchecked([Rules]), sudoku_program(Puzzle, Clues, S) ), [Source]).
+
 %% ---------------------------------------- Tests ------------------------------------------------------
 
 :- begin_tests(web_worker).
@@ -798,6 +953,83 @@ all_solutions(Clues, Vars) :-
     maplist([Term, V]>>z3_push(V:int = Term), Terms, Vars),
     z3_label(Vars).
 
+sudoku(Rows, Answer) :- reply(_{op: "sudoku", rows: Rows}, Answer).
+
+no_clues(Rows) :- length(Rows, 9), maplist(=("........."), Rows).
+
+test(sudoku_unique, [forall(member(Name, [classic, hardest]))]) :-
+    sudoku_examples:puzzle(Name, Rows),
+    sudoku(Rows, A),
+    assertion(A.count == 1),
+    assertion(A.more == false),
+    once(search_sudoku(Rows, Digits)),
+    maplist([D, S]>>number_string(D, S), Digits, Strings),
+    assertion(A.possible == Strings).
+
+test(sudoku_no_clues) :-
+    no_clues(Rows),
+    sudoku(Rows, A),
+    assertion(A.count == 100), assertion(A.more == true),
+    forall(member(P, A.possible), assertion(P == "123456789")).
+
+% The possible digits are those of the solutions, listed by another program: a search without Z3.
+test(sudoku_few_solutions, [forall(member(Name-Emptied, [classic-[1], classic-[1, 5], hardest-[3], classic-[2, 9]]))]) :-
+    sudoku_examples:puzzle(Name, Rows0),
+    findall(Row, ( nth1(R, Rows0, Row0), ( memberchk(R, Emptied) -> Row = "........." ; Row = Row0 ) ), Rows),
+    findall(S, limit(101, search_sudoku(Rows, S)), Solutions),
+    length(Solutions, N),
+    sudoku(Rows, A),
+    (   N > 100
+    ->  assertion(A.more == true), assertion(A.count == 100)
+    ;   assertion(A.more == false), assertion(A.count == N),
+        findall(Digits, ( between(1, 81, I), findall(D, ( member(S, Solutions), nth1(I, S, D) ), Ds0), sort(Ds0, Ds),
+                          atomics_to_string(Ds, Digits) ), Possible),
+        assertion(A.possible == Possible)
+    ).
+
+% search_sudoku(+Rows, -Digits) is nondet: always fills the cell with the fewest choices.
+search_sudoku(Rows, Digits) :-
+    findall(D, ( member(Row, Rows), string_chars(Row, Cs), member(C, Cs), ( C == '.' -> D = 0 ; atom_number(C, D) ) ), Grid),
+    search_cells(Grid, Digits).
+
+search_cells(Grid, Digits) :-
+    findall(N-I-Ds, ( nth1(I, Grid, 0),
+                      findall(D, ( nth1(J, Grid, D), D > 0, same_group(I, J) ), Taken),
+                      findall(D, ( between(1, 9, D), \+ memberchk(D, Taken) ), Ds),
+                      length(Ds, N) ), Cells),
+    (   Cells == []
+    ->  Digits = Grid
+    ;   msort(Cells, [_-I-Ds|_]),
+        member(D, Ds),
+        nth1(I, Grid, _, Rest), nth1(I, Grid1, D, Rest),
+        search_cells(Grid1, Digits)
+    ).
+
+test(sudoku_conflict) :-
+    sudoku_examples:puzzle(impossible, Rows),
+    sudoku(Rows, A),
+    assertion(A.count == 0),
+    assertion(memberchk(6, A.conflict)),                 % the 8 added to the classic puzzle
+    length(A.conflict, N), assertion(N < 10).
+
+% With no time left for it, the conflict is not known, but the rest of the answer is there.
+test(sudoku_no_time_for_conflict) :-
+    sudoku_examples:puzzle(impossible, Rows),
+    sudoku_examples:clues(Rows, Clues),
+    fresh_solver,
+    nb_setval(deadline, 0),
+    sudoku_conflict(Clues, Conflict),
+    assertion(Conflict == null).
+
+test(sudoku_same_row) :-
+    no_clues([_|Rows]),
+    sudoku(["55......."|Rows], A),
+    assertion(A.conflict == [0, 1]).
+
+test(sudoku_bad, [forall(member(Rows, [[], ["1"], "123", [1, 2, 3, 4, 5, 6, 7, 8, 9]]))]) :-
+    sudoku(Rows, A),
+    assertion(sub_string(A.error, _, _, _, "nine rows")).
+
 % The programs in the answers give the same results as the answers.
 
 run_program(Program, Output) :-
@@ -846,6 +1078,15 @@ test(program_puzzle, [forall(member(Clues-Output, [[]-"There are other solutions
     assertion(contains(Printed, Output)),
     z3_eval_smtlib2(A.source.smtlib, Result),
     assertion(sub_string(Result, 0, _, _, "sat")).
+
+test(program_sudoku, [forall(member(Name-Output-Sat, [classic-"This is the only solution"-"sat", few_clues-"There are other solutions"-"sat",
+                                                      impossible-"No solution can have all of these"-"unsat"]))]) :-
+    sudoku_examples:puzzle(Name, Rows),
+    sudoku(Rows, A),
+    run_program(A.source.prolog, Printed),
+    assertion(contains(Printed, Output)),
+    z3_eval_smtlib2(A.source.smtlib, Result),
+    assertion(sub_string(Result, 0, _, _, Sat)).
 
 test(rule_names, Names == [rule_new_1, rule_number_1, rule_number_2]) :-
     findall(N, ( nth0(I, [_{name: "new 1"}, _{name: "x) :- halt."}, _{}], D), rule_name(D, I, N) ), Names).

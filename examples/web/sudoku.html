@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fill in a sudoku</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script src="/common.js" defer></script>
+<script src="/sudoku.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Fill in a sudoku</h1>
+  <nav><a href="/">All examples</a> <a href="/laptop">Configure a laptop</a> <a href="/policy">Check an access policy</a> <a href="/puzzle">Solve the Einstein puzzle</a></nav>
+</header>
+<main class="puzzle">
+  <p class="intro">Select a cell and type a digit, or add the digits of a puzzle one by one. Each empty cell shows the digits it has in some solution.</p>
+  <div id="answer">
+    <div class="tally" role="status">
+      <p id="count"></p>
+      <p id="change" class="note"></p>
+    </div>
+    <div class="desk">
+      <section aria-label="The grid">
+        <div id="grid" class="grid" role="group" aria-label="Sudoku. The arrow keys move between cells."></div>
+        <p id="status" class="status"></p>
+      </section>
+      <section aria-label="Digits and puzzles">
+        <h2 id="where"></h2>
+        <div id="pad" class="pad"></div>
+        <h2>Digits from a puzzle</h2>
+        <select id="puzzles" aria-label="Puzzle"></select>
+        <div class="buttons">
+          <button type="button" id="next" disabled>Add next digit</button>
+          <button type="button" id="all" disabled>Add all</button>
+        </div>
+        <div class="buttons">
+          <button type="button" id="undo" disabled class="plain">Undo</button>
+          <button type="button" id="none" disabled class="plain">Clear the grid</button>
+        </div>
+        <ul class="legend">
+          <li>Outlined in red: changed by your last step.</li>
+          <li>Crossed out: fits the row, the column and the box, but Z3 has proved that no solution has it there.</li>
+          <li>Green: only this digit is possible.</li>
+        </ul>
+      </section>
+    </div>
+  </div>
+  <section id="source" class="source">
+    <h2>How Z3 solves it</h2>
+    <div class="pair">
+      <div>
+        <div class="heading"><h3>The Prolog program</h3><button type="button" class="plain" data-copy="prolog">Copy</button></div>
+        <p>It prints a solution and tells if it is the only one, or which digits cannot go together. You can save it and run it.</p>
+        <pre id="prolog" tabindex="0"></pre>
+      </div>
+      <div>
+        <div class="heading"><h3>The formula</h3><button type="button" class="plain" data-copy="smtlib">Copy</button></div>
+        <p>In SMT-LIB2, a language that many solvers read. “sat” means that there is a solution, and “unsat” that there is none.</p>
+        <pre id="smtlib" tabindex="0"></pre>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

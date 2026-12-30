@@ -4,10 +4,12 @@
 %% formula that is checked, in SMT-LIB2. Both are made from the same formulas as those that worker.pl checks.
 
 :- module(web_program, [
+              push_unchecked/1,        % push_unchecked(+Formulas): for z3_smtlib2/1
               policy_formulas/4,       % policy_formulas(+NamedRules, +Never, -Definitions, -Question)
               policy_source/5,         % policy_source(+NamedRules, +Never, +Found, +Tidy, -Source)
               laptop_source/4,         % laptop_source(+Wishes, +Kept, +Goal-Objectives, -Source)
-              puzzle_source/2          % puzzle_source(+Numbers, -Source): of the clues, from 0
+              puzzle_source/2,         % puzzle_source(+Numbers, -Source): of the clues, from 0
+              sudoku_program/3         % sudoku_program(+Rows, +Clues, -Source)
           ]).
 
 :- use_module('../../z3').
@@ -247,6 +249,68 @@ write_puzzle(Numbers) :-
 ").
 
 write_expanded(Abbreviation) :- einstein:expand(Abbreviation, Formula), write_push(Formula).
+
+%% ---------------------------------------- The sudoku -------------------------------------------------
+
+% The solver has the rules. The clues are added as text, since they may have no solution.
+sudoku_program(Rows, Clues, _{prolog: Prolog, smtlib: SMTLIB}) :-
+    with_output_to(string(Prolog), write_sudoku(Rows)),
+    z3_smtlib2(Rules),
+    with_output_to(string(Asserts), forall(member(Cell = Value, Clues), format("(assert (= ~w ~w))~n", [Cell, Value]))),
+    format(string(SMTLIB), "~s~n~s(check-sat)~n", [Rules, Asserts]).
+
+write_sudoku(Rows) :-
+    write_start,
+    atomic_list_concat(Rows, '",\n              "', Text),
+    format("    Puzzle = [\"~w\"],~n", [Text]),
+    write("    z3_declare_enum(digit, [d1, d2, d3, d4, d5, d6, d7, d8, d9]),
+
+    % Each clue is an equation, such as c19 = d2 for a 2 in row 1, column 9.
+    findall(Cell:digit = Value,
+            ( nth1(R, Puzzle, Row), sub_atom(Row, C0, 1, _, Digit), Digit \\== '.',
+              C is C0 + 1, cell(R, C, Cell), atom_concat(d, Digit, Value) ),
+            Clues),
+
+    % The nine cells of each row, column and box are different.
+    findall(Rule, ( group(Cells), Rule =.. [distinct|Cells] ), Rules),
+    AllRules =.. [and|Rules],
+
+    (   maplist(z3_push, Clues),
+        z3_push(AllRules)
+    ->  findall(Cell, ( between(1, 9, R), between(1, 9, C), cell(R, C, Cell) ), Cells),
+        z3_eval(Cells, true, Solution),
+        print_rows(Solution),
+        maplist([Cell, Value, Cell <> Value]>>true, Cells, Solution, Differences),
+        Another =.. [or|Differences],
+        (   z3_is_consistent(Another)
+        ->  writeln(\"There are other solutions\")
+        ;   writeln(\"This is the only solution\")
+        )
+    ;   z3_push(AllRules),
+        z3_explain(Clues, Conflict),
+        format(\"No solution can have all of these: ~w~n\", [Conflict])
+    ).
+
+cell(R, C, Cell) :- atomic_list_concat([c, R, C], Cell).
+
+group(Cells) :-
+    between(1, 9, R),
+    findall(Cell:digit, ( between(1, 9, C), cell(R, C, Cell) ), Cells).
+group(Cells) :-
+    between(1, 9, C),
+    findall(Cell:digit, ( between(1, 9, R), cell(R, C, Cell) ), Cells).
+group(Cells) :-
+    member(R0, [0, 3, 6]), member(C0, [0, 3, 6]),
+    findall(Cell:digit, ( between(1, 3, I), between(1, 3, J), R is R0 + I, C is C0 + J, cell(R, C, Cell) ), Cells).
+
+print_rows([]).
+print_rows(Values) :-
+    length(Row, 9),
+    append(Row, Rest, Values),
+    forall(member(Value, Row), ( atom_concat(d, Digit, Value), format(\"~w \", [Digit]) )),
+    nl,
+    print_rows(Rest).
+").
 
 %% ---------------------------------------- Writing Prolog ---------------------------------------------
 

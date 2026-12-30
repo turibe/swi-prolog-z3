@@ -8,8 +8,8 @@
 - **New examples** that combine several features: `examples/access_policy.pl` checks access policies, with datatypes,
   regular expressions, bit vectors, explanations and more, and `examples/configurator.pl` configures a product, with
   datatypes, reals, optimization, explanations and more.
-- **Web pages** for those two examples and the Einstein puzzle: run `./examples/web.pl`, change the choices or the rules,
-  or check the clues of the puzzle, and Z3 answers again.
+- **Web pages** for those two examples, the Einstein puzzle and sudoku: run `./examples/web.pl`, change the choices or
+  the rules, or add clues to the puzzles, and Z3 answers again.
 - **`z3_smtlib2/1` raises a `domain_error`** if the text would be ambiguous, because a constant has the same name as a
   function, or as a field or constructor of a datatype, or because one of these is used inside a quantifier with a variable
   of the same name. Z3 could not read such text back, and the `z3` command went on without the
