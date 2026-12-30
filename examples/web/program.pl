@@ -16,6 +16,11 @@
 :- use_module('../access_policy', []).
 :- use_module('../einstein', []).
 
+% Only for z3_smtlib2/1, so do not wait for Z3 to solve the Formulas. This leaves the timeout at 1 ms.
+push_unchecked(Formulas) :-
+    z3_set_timeout(1),
+    maplist([F]>>z3_push(F, _), Formulas).
+
 %% ---------------------------------------- The policy -------------------------------------------------
 
 % definition(+Name, +Rule, -Definition): Definition is define(Name, Patterns, Parts): the constant Name:bool is true if all
@@ -112,10 +117,10 @@ write_patterns([R-Pattern|Rest], N0, N) :-
 
 policy_smtlib(NamedRules, Never, Found, Tidy, Text) :-
     policy_formulas(NamedRules, Never, Formulas, _),
-    maplist(z3_push, Formulas),
+    push_unchecked(Formulas),
     (   Tidy == true
     ->  access_policy:well_formed_path(Path),
-        z3_push(Path)
+        push_unchecked([Path])
     ;   true
     ),
     z3_smtlib2(Definitions),
@@ -181,7 +186,7 @@ laptop_smtlib(Kept, Goal, Text) :-
     configurator:declare_sorts,
     findall(F, ( configurator:catalogue(F) ; configurator:rule(F) ; member(F, Kept) ), Fs0),
     maplist(rename_constants, Fs0, Fs),
-    maplist(z3_push, Fs),
+    push_unchecked(Fs),
     z3_smtlib2(Formulas),
     smtlib_goal(Goal, Objectives),
     format(string(Text), "~s~n~s(check-sat)~n(get-model)~n", [Formulas, Objectives]).
