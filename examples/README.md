@@ -141,9 +141,9 @@ Three of them take arguments or work differently, and [web pages](#web-pages) ar
 
 ## Web pages
 
-[`web.pl`](web.pl) has pages for three of the examples: the laptop, the access policy and the Einstein puzzle. You can
-change the choices and the rules, or check the clues one by one to see what each house can still have and how many
-solutions are left, and Z3 answers again after each change. The pages also show the question as a Prolog program that you
+[`web.pl`](web.pl) has pages for four of the examples: the laptop, the access policy, the Einstein puzzle and sudoku. You
+can change the choices and the rules, check the clues one by one to see what each house can still have and how many
+solutions are left, or do the same with the digits of a sudoku, and Z3 answers again after each change. The pages also show the question as a Prolog program that you
 can run, and as a formula in SMT-LIB2:
 
 ```bash
