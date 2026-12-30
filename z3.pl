@@ -859,6 +859,9 @@ label_constants(Vars, Constants) :-
 %! z3_smtlib2(-String) is det.
 %  String is the formulas pushed so far, as an SMT-LIB2 benchmark: the declarations they need, then
 %  the `assert`s (see z3_solver_smtlib2/2 in z3_swi_foreign). Other SMT solvers can read it.
+%  Raises `domain_error(unambiguous_smtlib2_name, Name)` if a constant, or a datatype's value or test, called
+%  Name is used together with something else of that name, such as a function or a field, or if any of these is
+%  used where a quantifier binds its name: Z3 keeps them apart, but could not read the text back.
 z3_smtlib2(String) :-
     resolve_solver_depth(_),            % drop formulas undone by backtracking
     get_global_handle(H),
@@ -2635,6 +2638,15 @@ test(smtlib2_round_trip) :-
     z3_reset,
     z3_push_smtlib2(S),
     assertion(z3_is_implied(head(l) = 5)).
+
+% Z3 could not tell the constant head from the field head in the text. The formulas are fine, and stay.
+test(smtlib2_ambiguous_name) :-
+    z3_reset,
+    z3_declare_datatype(list, [nil, cons(head:int, tail:list)]),
+    z3_push(head:int = head(l:list) and head > 3),
+    catch(z3_smtlib2(_), error(Error, _), true),
+    assertion(Error == domain_error(unambiguous_smtlib2_name, head)),
+    assertion(z3_is_implied(head(l) > 3)).
 
 % With z3_label/1, Z3 finds lists of a given shape.
 test(label) :-

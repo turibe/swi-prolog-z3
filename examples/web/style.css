@@ -121,6 +121,36 @@ td:nth-child(6) { width: 9.5rem; }
 .allowed strong { color: var(--board); }
 .refused strong { color: var(--alert); }
 
+/* The puzzle */
+.puzzle { padding-bottom: 2rem; }
+.tally { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1.5rem; margin: .75rem 0 1.5rem; }
+.tally p { margin: 0; max-width: none; }
+#count { font-size: clamp(2rem, 5.5vw, 3.5rem); font-weight: 700; line-height: 1.15; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.street { display: grid; grid-template-columns: minmax(0, 19rem) minmax(0, 1fr); gap: 2.5rem; margin-bottom: 2.5rem; }
+.clues { list-style: none; margin: 0; padding: 0; }
+.clues label { display: grid; grid-template-columns: auto 1fr; gap: 0 .6rem; align-items: baseline; padding: .3rem 0; cursor: pointer; }
+.clues .note { grid-column: 2; }
+.street .buttons { margin: 0 0 .75rem; gap: .25rem; }
+.houses { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .75rem; align-items: start; }
+.house { min-width: 0; }
+.house h3 { text-align: center; margin-top: .4rem; }
+.roof { display: flex; height: 4.5rem; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.roof span { flex: 1 1 0; transition: flex-grow .4s; }
+.roof .out { flex-grow: 0; }
+.red { background: #b5382c; } .green { background: #3d8f5c; } .white { background: #fff; } .yellow { background: #ecc344; } .blue { background: #3b70b3; }
+.walls { background: var(--sheet); border-radius: 0 0 6px 6px; margin: 0 .35rem; }
+.room { list-style: none; margin: 0; padding: .45rem .5rem; min-height: 5.6rem; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-content: center; gap: 0 .55rem; font-size: .875rem; }
+.room:first-child { border-top: 0; }
+.room li { transition: color .3s; }
+.room .out { color: #82958f; text-decoration: line-through; }
+/* What the last change of the clues did */
+.room.changed { outline: 3px solid var(--alert); outline-offset: -2px; }
+.room:last-child { border-radius: 0 0 6px 6px; }
+.room.known { background: var(--safe-pale); }
+.room.known .out { display: none; }
+.room.known li { font-size: 1.05rem; font-weight: 700; width: 100%; text-align: center; }
+.stale #count, .stale #fish, .stale .houses { opacity: .45; transition: opacity .1s .2s; }
+
 /* The program and the formula */
 .source .pair { gap: 1.5rem 2rem; }
 .heading { display: flex; align-items: baseline; justify-content: space-between; }
@@ -130,8 +160,14 @@ pre {
   font: .8125rem/1.5 ui-monospace, Menlo, Consolas, monospace;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
+
 @media (max-width: 60rem) {
-  .bench, .pair { grid-template-columns: minmax(0, 1fr); }
+  .houses { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); }
+  .street { gap: 1.5rem; }
+  .street, .bench, .pair { grid-template-columns: minmax(0, 1fr); }
   .bench { gap: 1.5rem; margin-bottom: 1.5rem; padding-top: .75rem; }
   .result { position: static; order: -1; }
   .laptop { max-height: 50vh; }

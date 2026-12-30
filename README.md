@@ -618,6 +618,15 @@ annotated with its sort (`r:real`, `f(A:int):real`), so that `z3_push` types it 
 M = model{constants:[a=6], functions:[]}.
 ```
 
+A constant can have the same name as a function, or as a field or constructor of a datatype, but SMT-LIB2 text cannot
+tell them apart. Nor can it use any of these inside a quantifier that has a variable of the same name, as in
+`forall([f:int], f > f(3))`. `z3_smtlib2` then raises a `domain_error` with the name, so that you can change one of them:
+
+```prolog
+?- z3_push(f:int = f(3):int), z3_smtlib2(S).
+ERROR: Domain error: `unambiguous_smtlib2_name' expected, found `f'
+```
+
 Only the assertions in scope at the end of a script are taken; other commands, such as `check-sat`,
 are ignored. A script that uses a Z3 operation formulas do not have, such as `abs`, raises a `domain_error`;
 so does one that uses such a sort, as `(Seq Int)` or an array with several indexes.

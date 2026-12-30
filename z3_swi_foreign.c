@@ -2031,35 +2031,6 @@ static foreign_t z3_solver_assertions_foreign_locked(handle h, term_t handle_ter
 
 /********************************************* SMT-LIB2 *********************************************/
 
-// z3_solver_smtlib2(+Handle, -String): the assertions on Handle's solver as an SMT-LIB2 benchmark,
-// with the declarations they need.
-static foreign_t z3_solver_smtlib2_foreign_locked(handle h, term_t string_term) {
-  // From a fresh solver with the same assertions: after a check, Z3_solver_to_string of the solver
-  // itself also prints the model converter (model-add and model-del commands, and declarations of
-  // eliminated variables), which other solvers do not accept.
-  Z3_context ctx = h->ctx;
-  Z3_ast_vector assertions = Z3_solver_get_assertions(ctx, h->solver);
-  Z3_ast_vector_inc_ref(ctx, assertions);
-  Z3_solver fresh = Z3_mk_solver(ctx);       // like the handle's (a simple solver prints normalized forms)
-  Z3_solver_inc_ref(ctx, fresh);
-  for (unsigned i = 0; i < Z3_ast_vector_size(ctx, assertions); i++) {
-    Z3_solver_assert(ctx, fresh, Z3_ast_vector_get(ctx, assertions, i));
-  }
-  Z3_string text = Z3_solver_to_string(ctx, fresh);
-  int ok = text != NULL && unify_string_utf8(string_term, text);
-  Z3_solver_dec_ref(ctx, fresh);
-  Z3_ast_vector_dec_ref(ctx, assertions);
-  return ok;
-}
-
-foreign_t z3_solver_smtlib2_foreign(term_t handle_term, term_t string_term) {
-  handle h;
-  if (!lock_handle(handle_term, &h)) return FALSE;
-  foreign_t rval = z3_solver_smtlib2_foreign_locked(h, string_term);
-  unlock_handle(h);
-  return rval;
-}
-
 // The entries of a declaration map, as parallel arrays of names and declarations (malloc'ed).
 static unsigned map_declarations(Z3_context ctx, decl_map map, Z3_symbol **names, Z3_func_decl **decls) {
   Z3_ast_vector keys = Z3_ast_map_keys(ctx, map);
@@ -2085,6 +2056,8 @@ struct collected {
   Z3_sort *sorts; size_t sort_capacity, sort_count;   // the datatype and uninterpreted sorts used
   Z3_sort clash;             // a sort of the script whose name means another sort in formulas, or NULL
   Z3_sort unsupported;       // a sort that formulas do not have, or NULL
+  struct collected *bare;    // if not NULL, gets the declarations that SMT-LIB2 text gives by name alone (see below)
+  Z3_func_decl captured;     // with bare: something used where a quantifier binds its name, or NULL
 };
 
 // Adds id to the visited set; false if it was there already (or memory ran out, set *failed).
@@ -2169,7 +2142,34 @@ static void add_sort(Z3_context ctx, struct collected *c, Z3_sort s, bool *faile
   }
 }
 
-// Collects in c the uninterpreted functions and constants that ast uses, in order of first use.
+// A constant, function, constructor or field that ast, which is in the scope of the quantifier q, uses, and that has the
+// name of one of q's variables; NULL if there is none. In SMT-LIB2 text, that name would mean the variable there.
+// Tests such as ((_ is cons) x) are fine. seen has the asts visited.
+static Z3_func_decl captured_declaration(Z3_context ctx, Z3_ast q, Z3_ast ast, struct collected *seen, bool *failed) {
+  if (*failed || !visit(seen, Z3_get_ast_id(ctx, ast), failed)) return NULL;
+  const Z3_ast_kind ast_kind = Z3_get_ast_kind(ctx, ast);
+  if (ast_kind == Z3_QUANTIFIER_AST) return captured_declaration(ctx, q, Z3_get_quantifier_body(ctx, ast), seen, failed);
+  if (ast_kind != Z3_APP_AST) return NULL;
+  Z3_app app = Z3_to_app(ctx, ast);
+  Z3_func_decl d = Z3_get_app_decl(ctx, app);
+  const Z3_decl_kind kind = Z3_get_decl_kind(ctx, d);
+  if (kind == Z3_OP_UNINTERPRETED || kind == Z3_OP_DT_CONSTRUCTOR || kind == Z3_OP_DT_ACCESSOR) {
+    const Z3_symbol name = Z3_get_decl_name(ctx, d);
+    for (unsigned i = 0; i < Z3_get_quantifier_num_bound(ctx, q); i++) {
+      if (Z3_get_quantifier_bound_name(ctx, q, i) == name) return d;
+    }
+  }
+  Z3_func_decl found = NULL;
+  for (unsigned i = 0; found == NULL && i < Z3_get_app_num_args(ctx, app); i++) {
+    found = captured_declaration(ctx, q, Z3_get_app_arg(ctx, app, i), seen, failed);
+  }
+  return found;
+}
+
+// Collects in c the uninterpreted functions and constants that ast uses, in order of first use. If c->bare is not NULL,
+// collects in it the declarations that the text of ast gives by name, without arguments that could tell them from others
+// with the same name: constants, datatype values such as nil, and the constructor in a test such as ((_ is cons) x).
+// It also sets c->captured then.
 static void collect_declarations(Z3_context ctx, Z3_ast ast, struct collected *c, bool *failed) {
   if (*failed || !visit(c, Z3_get_ast_id(ctx, ast), failed)) return;
   switch (Z3_get_ast_kind(ctx, ast)) {
@@ -2180,6 +2180,15 @@ static void collect_declarations(Z3_context ctx, Z3_ast ast, struct collected *c
       add_declaration(c, d, failed);
       for (unsigned i = 0; i < Z3_get_domain_size(ctx, d); i++) add_sort(ctx, c, Z3_get_domain(ctx, d, i), failed);
     }
+    if (c->bare != NULL) {
+      const Z3_decl_kind kind = Z3_get_decl_kind(ctx, d);
+      if (Z3_get_domain_size(ctx, d) == 0 && (kind == Z3_OP_UNINTERPRETED || kind == Z3_OP_DT_CONSTRUCTOR)) {
+        add_declaration(c->bare, d, failed);
+      }
+      else if (kind == Z3_OP_DT_IS) {
+        add_declaration(c->bare, Z3_get_decl_func_decl_parameter(ctx, d, 0), failed);
+      }
+    }
     add_sort(ctx, c, Z3_get_sort(ctx, ast), failed);
     unsigned n = Z3_get_app_num_args(ctx, app);
     for (unsigned i = 0; i < n; i++) collect_declarations(ctx, Z3_get_app_arg(ctx, app, i), c, failed);
@@ -2188,11 +2197,94 @@ static void collect_declarations(Z3_context ctx, Z3_ast ast, struct collected *c
   case Z3_QUANTIFIER_AST:
     for (unsigned i = 0; i < Z3_get_quantifier_num_bound(ctx, ast); i++)
       add_sort(ctx, c, Z3_get_quantifier_bound_sort(ctx, ast, i), failed);
+    if (c->bare != NULL && c->captured == NULL) {
+      struct collected seen = { 0 };
+      c->captured = captured_declaration(ctx, ast, Z3_get_quantifier_body(ctx, ast), &seen, failed);
+      free(seen.ids);
+    }
     collect_declarations(ctx, Z3_get_quantifier_body(ctx, ast), c, failed);
     break;
   default:
     break;
   }
+}
+
+// Whether another declaration than d, of those that c's formulas need, has the same name: a function or constant, or a
+// constructor or field of one of the datatypes.
+static bool shares_name(Z3_context ctx, const struct collected *c, Z3_func_decl d) {
+  const Z3_symbol name = Z3_get_decl_name(ctx, d);
+  for (size_t i = 0; i < c->decl_count; i++) {
+    if (c->decls[i] != d && Z3_get_decl_name(ctx, c->decls[i]) == name) return true;
+  }
+  for (size_t i = 0; i < c->sort_count; i++) {
+    if (Z3_get_sort_kind(ctx, c->sorts[i]) != Z3_DATATYPE_SORT) continue;
+    for (unsigned j = 0; j < Z3_get_datatype_sort_num_constructors(ctx, c->sorts[i]); j++) {
+      Z3_func_decl constructor = Z3_get_datatype_sort_constructor(ctx, c->sorts[i], j);
+      if (constructor != d && Z3_get_decl_name(ctx, constructor) == name) return true;
+      for (unsigned k = 0; k < Z3_get_domain_size(ctx, constructor); k++) {
+        Z3_func_decl field = Z3_get_datatype_sort_constructor_accessor(ctx, c->sorts[i], j, k);
+        if (Z3_get_decl_name(ctx, field) == name) return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Raises domain_error(unambiguous_smtlib2_name, Name) if the assertions use a constant, or a datatype's value or test,
+// called Name, and something else that they need has that name too, or if they use something called Name where a quantifier
+// binds that name. Z3 keeps these apart, but cannot read them back in SMT-LIB2 text, and the z3 command then goes on
+// without the assertion. Functions with the same name are fine if their arguments differ.
+static int check_names(Z3_context ctx, Z3_ast_vector assertions) {
+  struct collected bare = { 0 }, c = { .bare = &bare };
+  bool failed = false;
+  for (unsigned i = 0; i < Z3_ast_vector_size(ctx, assertions); i++) {
+    collect_declarations(ctx, Z3_ast_vector_get(ctx, assertions, i), &c, &failed);
+  }
+  int ok = failed ? PL_resource_error("memory") : TRUE;
+  Z3_func_decl ambiguous = c.captured;
+  for (size_t i = 0; ok && ambiguous == NULL && i < bare.decl_count; i++) {
+    if (shares_name(ctx, &c, bare.decls[i])) ambiguous = bare.decls[i];
+  }
+  if (ok && ambiguous != NULL) {
+    term_t name = PL_new_term_ref();
+    ok = put_atom_utf8(name, Z3_get_symbol_string(ctx, Z3_get_decl_name(ctx, ambiguous)))
+      && PL_domain_error("unambiguous_smtlib2_name", name);       // FALSE
+  }
+  free(c.ids); free(c.decls); free(c.sorts); free(bare.decls);
+  return ok;
+}
+
+// z3_solver_smtlib2(+Handle, -String): the assertions on Handle's solver as an SMT-LIB2 benchmark,
+// with the declarations they need. Raises a domain_error if the text would be ambiguous (see check_names).
+static foreign_t z3_solver_smtlib2_foreign_locked(handle h, term_t string_term) {
+  // From a fresh solver with the same assertions: after a check, Z3_solver_to_string of the solver
+  // itself also prints the model converter (model-add and model-del commands, and declarations of
+  // eliminated variables), which other solvers do not accept.
+  Z3_context ctx = h->ctx;
+  Z3_ast_vector assertions = Z3_solver_get_assertions(ctx, h->solver);
+  Z3_ast_vector_inc_ref(ctx, assertions);
+  if (!check_names(ctx, assertions)) {
+    Z3_ast_vector_dec_ref(ctx, assertions);
+    return FALSE;
+  }
+  Z3_solver fresh = Z3_mk_solver(ctx);       // like the handle's (a simple solver prints normalized forms)
+  Z3_solver_inc_ref(ctx, fresh);
+  for (unsigned i = 0; i < Z3_ast_vector_size(ctx, assertions); i++) {
+    Z3_solver_assert(ctx, fresh, Z3_ast_vector_get(ctx, assertions, i));
+  }
+  Z3_string text = Z3_solver_to_string(ctx, fresh);
+  int ok = text != NULL && unify_string_utf8(string_term, text);
+  Z3_solver_dec_ref(ctx, fresh);
+  Z3_ast_vector_dec_ref(ctx, assertions);
+  return ok;
+}
+
+foreign_t z3_solver_smtlib2_foreign(term_t handle_term, term_t string_term) {
+  handle h;
+  if (!lock_handle(handle_term, &h)) return FALSE;
+  foreign_t rval = z3_solver_smtlib2_foreign_locked(h, string_term);
+  unlock_handle(h);
+  return rval;
 }
 
 /*

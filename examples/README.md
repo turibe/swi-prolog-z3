@@ -141,8 +141,9 @@ Three of them take arguments or work differently, and [web pages](#web-pages) ar
 
 ## Web pages
 
-[`web.pl`](web.pl) has pages for two of the examples, the laptop and the access policy, where you can change the
-choices and the rules, and Z3 answers again after each change. They also show the question as a Prolog program that you
+[`web.pl`](web.pl) has pages for three of the examples: the laptop, the access policy and the Einstein puzzle. You can
+change the choices and the rules, or check the clues one by one to see what each house can still have and how many
+solutions are left, and Z3 answers again after each change. The pages also show the question as a Prolog program that you
 can run, and as a formula in SMT-LIB2:
 
 ```bash
@@ -151,7 +152,8 @@ can run, and as a formula in SMT-LIB2:
 
 Then open <http://127.0.0.1:8080/>. For another port, give its number, as in `./examples/web.pl 8081`. Ctrl-C stops the
 server, which only accepts connections from the same computer. The pages and their questions to Z3 are in [`web/`](web);
-Z3 runs in a process of its own, which the server replaces if a question gets it stuck. The tests are
+Z3 runs in a process of its own, which the server replaces if a question gets it stuck. Z3 does not count solutions, so
+the number of them for the puzzle, up to 24,883,200,000, comes from Prolog, in [`web/count.pl`](web/count.pl). The tests are
 `web_examples`, for the server, and `web_worker`, for the questions:
 
 ```bash
