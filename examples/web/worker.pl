@@ -515,7 +515,7 @@ answer("puzzle", Question, _{count: Count, houses: Houses, fish: Fish, implied: 
     einstein:rules(Rules),
     append(Rules, Clues, Abbreviated),
     maplist(einstein:expand, Abbreviated, Formulas),
-    maplist(z3_push, Formulas),
+    in_time(maplist(z3_push, Formulas)),
     findall(Place, place(Place), Places),
     possible_places(Places, Possible),
     findall(House, ( between(1, 5, H), house_dict(H, Possible, House) ), Houses),
