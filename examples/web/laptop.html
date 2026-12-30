@@ -14,19 +14,21 @@
   <h1>Configure a laptop</h1>
   <nav><a href="/">All examples</a> <a href="/policy">Check an access policy</a></nav>
 </header>
-<main class="bench">
-  <section class="choices" aria-label="Choices">
-    <p class="intro">Choose only what matters to you. Z3 picks the rest.</p>
-    <div id="choices"></div>
-    <button type="button" id="clear" class="plain">Clear all choices</button>
-  </section>
-  <section class="result" aria-label="The laptop">
-    <div id="conflict" class="conflict" role="status" hidden></div>
-    <div id="goals" class="options" role="group" aria-label="Pick the rest to be"></div>
-    <div id="drawing"></div>
-    <p id="summary" class="summary" aria-live="polite"></p>
-    <p id="status" class="status"></p>
-  </section>
+<main class="configurator">
+  <div class="bench">
+    <section class="choices" aria-label="Choices">
+      <p class="intro">Choose only what matters to you. Z3 picks the rest.</p>
+      <div id="choices"></div>
+      <button type="button" id="clear" class="plain">Clear all choices</button>
+    </section>
+    <section class="result" aria-label="The laptop">
+      <div id="conflict" class="conflict" role="status" hidden></div>
+      <div id="goals" class="options" role="group" aria-label="Pick the rest to be"></div>
+      <div id="drawing"></div>
+      <p id="summary" class="summary" aria-live="polite"></p>
+      <p id="status" class="status"></p>
+    </section>
+  </div>
   <section id="source" class="source">
     <h2>How the laptop was found</h2>
     <div class="pair">

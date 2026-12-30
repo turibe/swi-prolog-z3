@@ -48,7 +48,8 @@ input[type=checkbox] { accent-color: var(--board); margin: 0; }
 .doors a { font-size: 1.35rem; font-weight: 600; }
 
 /* The laptop */
-.bench { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 2.5rem; padding-bottom: 2rem; }
+.bench { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 2.5rem; margin-bottom: 2.5rem; }
+.configurator { padding-bottom: 2rem; }
 .result { position: sticky; top: 1rem; align-self: start; }
 fieldset { border: 0; padding: 0; margin: 0 0 1.25rem; min-width: 0; }
 legend { font-weight: 600; padding: 0; margin-bottom: .4rem; }
@@ -121,7 +122,6 @@ td:nth-child(6) { width: 9.5rem; }
 .refused strong { color: var(--alert); }
 
 /* The program and the formula */
-.source { grid-column: 1 / -1; min-width: 0; }
 .source .pair { gap: 1.5rem 2rem; }
 .heading { display: flex; align-items: baseline; justify-content: space-between; }
 h3 { font-size: 1.05rem; margin: 0; }
@@ -132,7 +132,7 @@ pre {
 
 @media (max-width: 60rem) {
   .bench, .pair { grid-template-columns: minmax(0, 1fr); }
-  .bench { gap: 1.5rem; padding-top: .75rem; }
+  .bench { gap: 1.5rem; margin-bottom: 1.5rem; padding-top: .75rem; }
   .result { position: static; order: -1; }
   .laptop { max-height: 50vh; }
   thead { display: none; }
