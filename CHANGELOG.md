@@ -9,6 +9,9 @@
   regular expressions, bit vectors, explanations and more, and `examples/configurator.pl` configures a product, with
   datatypes, reals, optimization, explanations and more.
 - **Web pages** for those two examples: run `./examples/web.pl`, change the choices or the rules, and Z3 answers again.
+- **`z3_smtlib2/1` raises a `domain_error`** if the text would be ambiguous, because a constant has the same name as a
+  function, or as a field or constructor of a datatype. Z3 could not read such text back, and the `z3` command went on without the
+  formula, so its answer could be wrong. `z3_solver_smtlib2/2`, and `smtlib2/1` in the stateful REPL, do the same.
 - **`z3_reset/0` inside `findall_in_new_solver/4`** (which the stateful REPL uses) now raises a `permission_error`.
   It used to end in another error, and clear the formulas pushed outside.
 - **Fixed**: a compound term can have several sort annotations that agree, as in `(f(a:int):int):int`, and a
