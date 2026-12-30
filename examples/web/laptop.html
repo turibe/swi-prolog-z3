@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configure a laptop</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script src="/common.js" defer></script>
+<script src="/laptop.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Configure a laptop</h1>
+  <nav><a href="/">All examples</a> <a href="/policy">Check an access policy</a></nav>
+</header>
+<main class="bench">
+  <section class="choices" aria-label="Choices">
+    <p class="intro">Choose only what matters to you. Z3 picks the rest.</p>
+    <div id="choices"></div>
+    <button type="button" id="clear" class="plain">Clear all choices</button>
+  </section>
+  <section class="result" aria-label="The laptop">
+    <div id="conflict" class="conflict" role="status" hidden></div>
+    <div id="goals" class="options" role="group" aria-label="Pick the rest to be"></div>
+    <div id="drawing"></div>
+    <p id="summary" class="summary" aria-live="polite"></p>
+    <p id="status" class="status"></p>
+  </section>
+</main>
+</body>
+</html>

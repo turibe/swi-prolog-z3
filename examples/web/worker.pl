@@ -1,0 +1,520 @@
+%%% -*- Mode: Prolog; Module: web_worker; -*-
+
+%% The part of the web pages (see ../web.pl) that uses Z3. It runs as a process of its own, which the server can kill
+%% if Z3 does not answer: with Z3 5.3.3 to 5.4.2, some policies make it hang, and nothing in Prolog can stop that.
+%%
+%% It reads questions, one JSON object per line, such as
+%%     {"op":"laptop", "goal":"cheapest", "choices":[{"id":"cpu", "value":"fast"}]}
+%% and answers each with a line that starts with RESULT, and then has a JSON object. The questions are about the
+%% products and policies of ../configurator.pl and ../access_policy.pl, and use their predicates.
+
+:- module(web_worker, [
+              worker/0,           % reads questions and writes answers until the end of the input
+              reply/2             % reply(+Question, -Answer): both are dicts
+          ]).
+
+:- if(exists_source(library(json))).
+:- use_module(library(json)).
+:- else.
+:- use_module(library(http/json)).                       % where it was before SWI-Prolog 10
+:- endif.
+:- use_module(library(readutil)).
+:- use_module('../../z3').
+:- use_module('../../z3_regex').
+:- use_module('../configurator', []).
+:- use_module('../access_policy', []).
+
+:- discontiguous answer/3.
+
+worker :-
+    repeat,
+    read_line_to_string(user_input, Line),
+    (   string(Line)
+    ->  (   catch(atom_json_dict(Line, Question, [value_string_as_atom(false)]), _, fail)
+        ->  reply(Question, Answer)
+        ;   Answer = _{error: "The question is not JSON."}
+        ),
+        with_output_to(string(Text), json_write_dict(current_output, Answer, [width(0)])),
+        split_string(Text, "\n", " ", Lines),            % one line
+        atomic_list_concat(Lines, ' ', Reply),
+        format("RESULT ~w~n", [Reply]),
+        flush_output,
+        fail
+    ;   !
+    ).
+
+% Each question starts from a fresh solver. Errors in what the user typed are answers too.
+reply(Question, Answer) :-
+    statistics(walltime, [T0|_]),
+    fresh_solver,
+    (   catch(answer(Question.op, Question, Answer0), Error, true)
+    ->  (   var(Error)
+        ->  true
+        ;   Error = bad_input(Rule, Field, Message)
+        ->  Answer0 = _{error: Message, rule: Rule, field: Field}
+        ;   Error == undecided
+        ->  Answer0 = _{error: "Z3 could not decide that in time."}
+        ;   print_message(error, Error),
+            Answer0 = _{error: "Something went wrong with that question. The terminal has the details."}
+        )
+    ;   Answer0 = _{error: "Z3 could not decide that in time."}
+    ),
+    statistics(walltime, [T1|_]),
+    Ms is T1 - T0,
+    Answer = Answer0.put(ms, Ms).
+
+fresh_solver :-
+    z3_reset,
+    z3_set_timeout(3000).
+
+%% ---------------------------------------- The laptop -------------------------------------------------
+
+% option(?Id, ?Value, -Formula): what can be chosen. Id and strings in Value are as in the page.
+option("cpu", Value, cpu(laptop:laptop) = Cpu) :-
+    configurator:part(processor, Cpu, _, _, _),
+    atom_string(Cpu, Value).
+option("graphics", Value, graphics(laptop:laptop) = Graphics) :-
+    configurator:part(graphics, Graphics, _, _, _),
+    graphics_name(Graphics, Value).
+option("memory", Value, memory:int = Value) :- member(Value, [16, 32, 64]).
+option("screen", Value, screen(laptop:laptop) = Screen) :-
+    configurator:part(display, Screen, _, _, _),
+    atom_string(Screen, Value).
+option(Extra, true, Constant:bool) :-
+    configurator:extra(Constant, _, _),
+    atom_string(Constant, Extra).
+
+graphics_name(integrated, "integrated").
+graphics_name(discrete(Chip), Name) :- atom_string(Chip, Name).
+
+% choice_formula(+Id, +Value, -Formula): the same, and the limits, which can be any number.
+choice_formula(Id, Value, Formula) :-
+    memberchk(Id-Wish, ["price"-price(Limit), "weight"-weight(Limit), "battery"-battery(Limit)]), !,
+    (   number(Value), Value >= 0, Value =< 100000
+    ->  Limit is float(Value)
+    ;   throw(bad_input(null, Id, "This limit has to be a number."))
+    ),
+    configurator:wish(Wish, Formula).
+choice_formula(Id, Value, Formula) :- option(Id, Value, Formula), !.
+choice_formula(Id, _, _) :- throw(bad_input(null, Id, "There is no such choice.")).
+
+% The choices come with the most important first. If they cannot all be granted, conflict has a minimal set of them that
+% cannot, and give_up the ones to drop; laptop is then for the others. available tells, for each option, if it goes with
+% the choices made for the other parts, leaving out give_up.
+answer("laptop", Question, Answer) :-
+    configurator:declare_sorts,
+    configurator:push_all(catalogue),
+    configurator:push_all(rule),
+    maplist(choice, Question.choices, Choices),
+    pairs_values(Choices, Formulas),
+    (   consistent(Formulas)
+    ->  Conflict = [], GiveUp = [], Kept = Formulas
+    ;   z3_explain(Formulas, Core),
+        z3_relax(Formulas, Kept),
+        chosen_ids(Choices, [F1]>>memberchk_eq(F1, Core), Conflict),
+        chosen_ids(Choices, [F2]>>( \+ memberchk_eq(F2, Kept) ), GiveUp)
+    ),
+    findall(_{id: Id, value: Value, available: Available},
+            ( option(Id, Value, F), option_available(Id, F, Choices, GiveUp, Available) ),
+            Options),
+    goal(Question.goal, Objectives),
+    best_laptop(Kept, Objectives, Laptop),
+    configurator_count(Kept, Count),
+    Answer = _{options: Options, conflict: Conflict, give_up: GiveUp, laptop: Laptop, count: Count}.
+
+choice(Choice, Id-Formula) :-
+    Id = Choice.id,
+    choice_formula(Id, Choice.value, Formula).
+
+memberchk_eq(X, Ys) :- member(Y, Ys), X == Y, !.
+
+chosen_ids(Choices, Condition, Ids) :- findall(Id, ( member(Id-F, Choices), call(Condition, F) ), Ids).
+
+option_available(Id, Formula, Choices, GiveUp, Available) :-
+    findall(F, ( member(Other-F, Choices), Other \== Id, \+ memberchk(Other, GiveUp) ), Others),
+    (   consistent([Formula|Others])
+    ->  Available = true
+    ;   Available = false
+    ).
+
+consistent([]) :- !.
+consistent(Formulas) :-
+    conjunction(Formulas, F),
+    decided_consistent(F).
+
+% Not knowing is not the same as no.
+decided_consistent(F) :-
+    z3_is_consistent(F, Answer),
+    (   Answer == unknown -> throw(undecided) ; Answer == yes ).
+
+conjunction([F|Fs], All) :- foldl([G, F0, F0 and G]>>true, Fs, F, All).
+
+goal("cheapest", [minimize(price), minimize(weight)]).
+goal("lightest", [minimize(weight), minimize(price)]).
+goal("battery",  [minimize(watts), minimize(price)]).
+goal("equipped", [soft(Oled, 3), soft(memory:int = 64, 2), soft(Discrete, 2), soft(modem:bool, 1), minimize(price)]) :-
+    configurator:wish(oled, Oled),
+    configurator:wish(discrete, Discrete).
+
+best_laptop(Formulas, Objectives, Laptop) :-
+    findall(L, ( maplist(z3_push, Formulas), z3_optimize(Objectives, Model), laptop_dict(Model.constants, L) ), [Laptop]).
+
+laptop_dict(Constants, _{cpu: Cpu, graphics: Graphics, memory: Memory, screen: Screen, extras: Extras,
+                         price: Price, weight: Weight, watts: Watts, hours: Hours}) :-
+    memberchk(laptop = laptop(Cpu, Graphics0, Memory, Screen), Constants),
+    graphics_name(Graphics0, Graphics),
+    maplist([Name, Value]>>( memberchk(Name = V, Constants), Value is float(V) ), [price, weight, watts], [Price, Weight, Watts]),
+    Hours is 60 / Watts,
+    findall(E, ( configurator:extra(E, _, _), memberchk(E = true, Constants) ), Extras).
+
+% The number of different laptops, not counting extras.
+configurator_count(Formulas, Count) :-
+    findall(L, ( maplist(z3_push, Formulas), z3_push(laptop:laptop = L), z3_label([L]) ), Laptops),
+    length(Laptops, Count).
+
+%% ---------------------------------------- The policy -------------------------------------------------
+
+answer("policies", _, _{first: First, fixed: Fixed}) :-
+    policy_dicts(first, First),
+    policy_dicts(fixed, Fixed).
+
+% What should never happen is given like a rule. The answer has a request that the policy allows although it should not,
+% the useless rules (by number, from 0), and, if the policy is not the original one, a request that only one of them allows.
+answer("policy", Question, _{leak: Leak, useless: Useless, more: More, less: Less}) :-
+    access_policy:declare_sorts,
+    policy_rules(Question.rules, "rule", Rules),
+    policy_rules(Question.original, "original", Original),
+    policy_rules([Question.never], "never", [Never]),
+    access_policy:allowed(Rules, Allowed),
+    access_policy:allowed(Original, Before),
+    access_policy:applies(Never, NeverF),
+    example_request(NeverF and Allowed, Rules, Leak),
+    example_request(Allowed and not(Before), Rules, More),
+    example_request(Before and not(Allowed), Original, Less),
+    findall(I, useless_rule(Rules, Allowed, I), Useless).
+
+% Is this request allowed? If not, which of its facts are enough to refuse it, and what could change?
+answer("request", Question, Answer) :-
+    access_policy:declare_sorts,
+    policy_rules(Question.rules, "rule", Rules),
+    request_facts(Question.request, Facts),
+    findall(I-Effect, ( nth0(I, Rules, Rule), Rule = rule(_, Effect, _, _, _, _),
+                        access_policy:applies(Rule, F), possible(F, Facts) ),
+            Matching),
+    pairs_keys(Matching, Ids),
+    access_policy:allowed(Rules, Allowed),
+    (   possible(Allowed, Facts)
+    ->  Answer = _{allowed: true, rules: Ids}
+    ;   possible(Allowed, [])
+    ->  Facts = [Who, Path, IP, Action],
+        enough([Path, IP, Action, Who], Allowed, [], Blame),       % try to do without the path first
+        keep(Facts, Allowed, [], Kept),
+        findall(Id, ( member(Id-_, Facts), \+ memberchk(Id-_, Kept) ), Changed),
+        new_values(Allowed, Kept, Changed, Changes),
+        pairs_keys(Blame, BlameIds),
+        Answer = _{allowed: false, rules: Ids, blame: BlameIds, changes: Changes}
+    ;   Answer = _{allowed: false, rules: Ids, blame: [], changes: []}         % the policy allows nothing at all
+    ).
+
+% z3_explain/2 and z3_relax/2 could find the facts to blame and to keep, as in ../access_policy.pl. But they push facts
+% such as resource = "/public/a" one by one, and with Z3 5.3.3 to 5.4.2 that often hangs here. So this puts the values
+% that are known in the formula instead, and tries the facts, which are only four, in turn.
+
+% possible(+Formula, +Facts): some request with these Facts satisfies Formula.
+possible(Formula, Facts) :-
+    with_facts(Facts, Formula, F),
+    decided_consistent(F).
+
+% The address stays an equation, since a number alone would not be a bit-vector.
+with_facts(Facts, Formula, New) :-
+    (   memberchk("ip"-IP, Facts) -> true ; IP = true ),
+    exclude([Id-_]>>(Id == "ip"), Facts, Others),
+    put_values(Others, Formula, F),
+    New = (IP and F).
+
+put_values(Facts, Constant:Sort, Value) :- member(_-(Constant0:Sort0 = Value0), Facts), Constant0:Sort0 == Constant:Sort, !, Value = Value0.
+put_values(Facts, Term, New) :- compound(Term), !, mapargs(put_values(Facts), Term, New).
+put_values(_, Term, Term).
+
+% enough(+Facts, +Allowed, +Needed0, -Needed): a minimal set of facts with which Allowed is impossible.
+enough([], _, Needed, Needed).
+enough([Fact|Facts], Allowed, Needed0, Needed) :-
+    append(Needed0, Facts, Others),
+    (   possible(Allowed, Others)
+    ->  append(Needed0, [Fact], Needed1)
+    ;   Needed1 = Needed0
+    ),
+    enough(Facts, Allowed, Needed1, Needed).
+
+% keep(+Facts, +Allowed, +Kept0, -Kept): as many facts as possible, preferring the first ones, with which Allowed is possible.
+keep([], _, Kept, Kept).
+keep([Fact|Facts], Allowed, Kept0, Kept) :-
+    append(Kept0, [Fact], Kept1),
+    (   possible(Allowed, Kept1)
+    ->  keep(Facts, Allowed, Kept1, Kept)
+    ;   keep(Facts, Allowed, Kept0, Kept)
+    ).
+
+new_values(Allowed, Kept, Changed, Changes) :-
+    with_facts(Kept, Allowed, Formula),
+    example_request(Formula, [], Example),
+    (   Example.found == true
+    ->  findall(_{id: Id, value: Value}, ( member(Id, Changed), atom_string(Key, Id), Value = Example.request.get(Key) ), Changes)
+    ;   Changes = []
+    ).
+
+% example_request(+Formula, +Rules, -Answer): a request that satisfies Formula, with the Rules that apply to it.
+% It has a well-formed path if there is one, but found is false only if there is no request at all.
+example_request(Formula, Rules, Answer) :-
+    access_policy:well_formed_path(Path),
+    findall(A, ( z3_push(Path and Formula, Status), example_answer(Status, Rules, A) ), [Answer0]),
+    (   Answer0.found == true
+    ->  Answer = Answer0
+    ;   findall(A, ( z3_push(Formula, Status), example_answer(Status, Rules, A) ), [Answer])
+    ).
+
+example_answer(l_false, _, _{found: false}) :- !.
+example_answer(l_true, Rules, _{found: true, request: Dict, rules: Ids}) :- !,
+    access_policy:request(Request),
+    request_dict(Request, Dict),
+    findall(I, ( nth0(I, Rules, Rule), access_policy:applies(Rule, F), z3_eval(F, true, true) ), Ids).
+example_answer(_, _, _{found: unknown}).
+
+useless_rule(Rules, Allowed, I) :-
+    nth0(I, Rules, _, Rest),
+    access_policy:allowed(Rest, AllowedByRest),
+    z3_is_implied(Allowed <=> AllowedByRest, yes).
+
+request_dict(request(Who, Action, Path, IP), _{who: WhoDict, action: Action, path: Path, ip: IP}) :-
+    who_dict(Who, WhoDict).
+
+who_dict(anonymous, _{kind: anonymous}).
+who_dict(employee(Department), _{kind: employee, department: Department}).
+who_dict(service(Name), _{kind: service, name: Name}).
+
+% The facts in order of importance for z3_relax/2: what changes is one of the last ones, if possible.
+request_facts(R, [ "who"-(who:principal = Who), "path"-(resource:string = Path), "ip"-(ip:bv(32) = N), "action"-(action:action = Action) ]) :-
+    request_who(R.who, Who),
+    text(R.path, null, "path", Path),
+    address(R.ip, null, "ip", N),
+    one_of(R.action, [read, write, delete], null, "action", Action).
+
+request_who(Who, employee(Department)) :- Who.kind == "employee", !,
+    one_of(Who.department, [engineering, finance, contractor], null, "who", Department).
+request_who(Who, service(Name)) :- Who.kind == "service", !,
+    text(Who.name, null, "who", Name).
+request_who(_, anonymous).
+
+%% Rules as dicts, and back. Everything that the user can type is checked, and no term is read from it.
+
+policy_dicts(Version, Dicts) :-
+    access_policy:policy(Version, Rules),
+    maplist(rule_dict, Rules, Dicts).
+
+rule_dict(rule(Name, Effect, Who, Actions, Path, From), _{name: Name, effect: Effect, who: WhoDict, actions: Actions, path: Path, from: FromText}) :-
+    rule_who_dict(Who, WhoDict),
+    (   From = Net/Bits
+    ->  format(string(FromText), "~s/~d", [Net, Bits])
+    ;   FromText = "anywhere"
+    ).
+
+rule_who_dict(anyone, _{kind: anyone}).
+rule_who_dict(employees(Departments), _{kind: employees, departments: Departments}).
+rule_who_dict(services(Pattern), _{kind: services, pattern: Pattern}).
+
+policy_rules(Dicts, What, Rules) :-
+    length(Dicts, N),
+    (   N > 20
+    ->  throw(bad_input(null, What, "A policy here can have at most 20 rules."))
+    ;   true
+    ),
+    findall(Rule, ( nth0(I, Dicts, D), dict_rule(D, What, I, Rule) ), Rules).
+
+dict_rule(D, What, I, rule(I, Effect, Who, Actions, Path, From)) :-
+    (   What == "rule" -> Where = I ; Where = What ),
+    one_of(D.effect, [allow, deny], Where, "effect", Effect),
+    dict_who(D.who, Where, Who),
+    maplist([A, Action]>>one_of(A, [read, write, delete], Where, "actions", Action), D.actions, Actions),
+    pattern(D.path, Where, "path", Path),
+    network(D.from, Where, From).
+
+dict_who(Who, Where, employees(Departments)) :- Who.kind == "employees", !,
+    maplist([D, Department]>>one_of(D, [engineering, finance, contractor], Where, "who", Department), Who.departments, Departments).
+dict_who(Who, Where, services(Pattern)) :- Who.kind == "services", !,
+    pattern(Who.pattern, Where, "who", Pattern).
+dict_who(_, _, anyone).
+
+one_of(Text, Atoms, Where, Field, Atom) :-
+    (   member(Atom, Atoms), atom_string(Atom, Text)
+    ->  true
+    ;   throw(bad_input(Where, Field, "This is not one of the values it can have."))
+    ).
+
+text(Text, Where, Field, Text) :-
+    (   string(Text), string_length(Text, L), L =< 200
+    ->  true
+    ;   throw(bad_input(Where, Field, "This text is too long."))
+    ).
+
+pattern(Text, Where, Field, Text) :-
+    text(Text, Where, Field, _),
+    catch(z3_regex(Text, _), error(Error, _),
+          ( (   Error = syntax_error(Id), z3_regex:regex_message(Id, Problem)
+            ->  true
+            ;   Problem = "it is not a regular expression"
+            ),
+            format(string(Message), "This pattern has an error: ~w.", [Problem]),
+            throw(bad_input(Where, Field, Message)) )).
+
+% A block such as 10.0.0.0/8, one address, or anywhere.
+network(Text0, Where, From) :-
+    text(Text0, Where, "from", _),
+    normalize_space(string(Text), Text0),
+    (   memberchk(Text, ["", "anywhere"])
+    ->  From = anywhere
+    ;   split_string(Text, "/", "", [Net|Bits0]),
+        address(Net, Where, "from", _),
+        (   Bits0 == []
+        ->  Bits = 32
+        ;   Bits0 = [BitsText], decimal(BitsText, Bits), Bits =< 32
+        ->  true
+        ;   throw(bad_input(Where, "from", "After the slash, give a number from 0 to 32."))
+        ),
+        (   Bits =:= 0 -> From = anywhere ; From = Net/Bits )
+    ).
+
+address(Text, Where, Field, N) :-
+    (   string(Text),
+        split_string(Text, ".", "", Parts),
+        length(Parts, 4),
+        forall(member(P, Parts), ( decimal(P, B), B =< 255 ))
+    ->  access_policy:ip_number(Text, N)
+    ;   throw(bad_input(Where, Field, "Write an address as four numbers up to 255, such as 10.1.0.0."))
+    ).
+
+decimal(Text, N) :-
+    string_length(Text, L), L >= 1, L =< 3,
+    forall(sub_string(Text, _, 1, _, C), char_type(C, digit(_))),
+    number_string(N, Text).
+
+%% ---------------------------------------- Tests ------------------------------------------------------
+
+:- begin_tests(web_worker).
+
+laptop(Goal, Choices, Answer) :-
+    findall(_{id: Id, value: V}, member(Id-V, Choices), Cs),
+    reply(_{op: "laptop", goal: Goal, choices: Cs}, Answer).
+
+available(Answer, Id, Value) :- member(O, Answer.options), O.id == Id, O.value == Value, !, O.available == true.
+
+test(no_choices) :-
+    laptop("cheapest", [], A),
+    assertion(A.count == 40),
+    assertion(A.laptop.price =:= 630.0),
+    assertion(\+ available(A, "graphics", "titan")),
+    assertion(available(A, "graphics", "large")).
+
+test(options_depend_on_choices) :-
+    laptop("cheapest", ["cpu"-"basic"], A),
+    assertion(\+ available(A, "memory", 64)),
+    assertion(\+ available(A, "graphics", "small")),
+    assertion(available(A, "cpu", "fast")),              % the choice of the same part does not count
+    assertion(available(A, "second_disk", true)).
+
+test(conflict) :-
+    laptop("cheapest", ["graphics"-"large", "battery"-4, "screen"-"oled"], A),
+    assertion(A.conflict == ["graphics", "battery"]),
+    assertion(A.give_up == ["battery"]),
+    assertion(A.laptop.graphics == "large"),
+    assertion(available(A, "screen", "standard")),       % options go with the choices that are left
+    assertion(\+ available(A, "cpu", "basic")).
+
+test(goals, [forall(member(Goal-Key-Value, ["lightest"-weight-1.1, "battery"-hours-5.0, "cheapest"-price-630.0]))]) :-
+    laptop(Goal, [], A),
+    get_dict(Key, A.laptop, V),
+    assertion(abs(V - Value) < 1.0e-9).
+
+test(limits_are_exact) :-                                % 1.1 + 0.05, which floating point would not add up exactly
+    laptop("equipped", ["weight"-1.15, "modem"-true], A),
+    assertion(A.conflict == []),
+    assertion(A.laptop.extras == [modem]).
+
+test(bad_choice) :-
+    laptop("cheapest", ["cpu"-"abacus"], A),
+    assertion(A.field == "cpu").
+
+never(_{effect: "deny", who: _{kind: "employees", departments: ["engineering", "contractor"]}, actions: ["read"],
+        path: "/projects/payroll/.*", from: "anywhere"}).
+
+% The policies as the page sends them back.
+policy_json(Version, Rules) :-
+    reply(_{op: "policies"}, A),
+    with_output_to(string(S), json_write_dict(current_output, A)),
+    atom_json_dict(S, D, [value_string_as_atom(false)]),
+    get_dict(Version, D, Rules).
+
+test(policy_leak) :-
+    policy_json(first, First), never(Never),
+    reply(_{op: "policy", rules: First, original: First, never: Never}, A),
+    assertion(A.leak.found == true),
+    assertion(A.leak.request.who.department == contractor),
+    assertion(A.leak.rules == [3]),
+    assertion(A.useless == [2]),
+    assertion(A.more.found == false),
+    assertion(A.less.found == false).
+
+test(policy_fixed) :-
+    policy_json(first, First), policy_json(fixed, Fixed), never(Never),
+    reply(_{op: "policy", rules: Fixed, original: First, never: Never}, A),
+    assertion(A.leak.found == false),
+    assertion(A.more.found == false),
+    assertion(A.less.found == true).
+
+test(leak_with_unusual_path) :-                         % not a well-formed path, but still a leak
+    never(Never0),
+    Never = Never0.put(path, ".*"),
+    Rule = Never.put(_{effect: "allow", path: "/Public/[A-Z]+"}),
+    reply(_{op: "policy", rules: [Rule], original: [], never: Never}, A),
+    assertion(A.leak.found == true),
+    assertion(sub_string(A.leak.request.path, 0, _, _, "/Public/")).
+
+test(empty_policy) :-
+    never(Never),
+    reply(_{op: "policy", rules: [], original: [], never: Never}, A),
+    assertion(A.leak.found == false).
+
+request(Who, Action, Path, IP, Answer) :-
+    policy_json(fixed, Fixed),
+    reply(_{op: "request", rules: Fixed, request: _{who: Who, action: Action, path: Path, ip: IP}}, Answer).
+
+test(request_allowed) :-
+    request(_{kind: "service", name: "backup-7"}, "read", "/projects/payroll/may", "10.1.2.3", A),
+    assertion(A.allowed == true),
+    assertion(A.rules == [5]).
+
+test(request_refused) :-
+    request(_{kind: "employee", department: "contractor"}, "write", "/projects/apollo/docs/plan.txt", "203.0.113.9", A),
+    assertion(A.allowed == false),
+    assertion(msort(A.blame, ["action", "who"])),
+    assertion(A.changes = [_{id: "action", value: read}]).
+
+test(known_path_does_not_hang) :-                        % it did, with Z3 5.4.2 and a push for each fact
+    request(_{kind: "employee", department: "finance"}, "delete", "/projects/lab/x", "10.2.0.1", A),
+    assertion(A.allowed == false),
+    assertion(A.changes = [_{id: "action", value: _}]).
+
+test(request_denied_by_rule) :-
+    request(_{kind: "employee", department: "contractor"}, "read", "/projects/payroll/docs/may", "203.0.113.9", A),
+    assertion(A.allowed == false),
+    assertion(A.rules == [3, 6]).
+
+test(bad_rule, [forall(member(Key-Value-Field, [path-"/a(b"-"path", from-"10.0.0"-"from", from-"10.0.0.0/33"-"from",
+                                                from-"300.0.0.1"-"from", effect-"maybe"-"effect"]))]) :-
+    never(Never),
+    put_dict(Key, Never, Value, Bad),
+    reply(_{op: "policy", rules: [Never, Bad], original: [], never: Never}, A),
+    assertion(A.rule == 1),
+    assertion(\+ sub_string(A.error, _, _, _, "_")),     % a message, not the name of an error
+    assertion(A.field == Field).
+
+:- end_tests(web_worker).

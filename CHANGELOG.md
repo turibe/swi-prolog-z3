@@ -8,6 +8,7 @@
 - **New examples** that combine several features: `examples/access_policy.pl` checks access policies, with datatypes,
   regular expressions, bit vectors, explanations and more, and `examples/configurator.pl` configures a product, with
   datatypes, reals, optimization, explanations and more.
+- **Web pages** for those two examples: run `./examples/web.pl`, change the choices or the rules, and Z3 answers again.
 - **`z3_reset/0` inside `findall_in_new_solver/4`** (which the stateful REPL uses) now raises a `permission_error`.
   It used to end in another error, and clear the formulas pushed outside.
 - **Fixed**: a compound term can have several sort annotations that agree, as in `(f(a:int):int):int`, and a
