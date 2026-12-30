@@ -19,6 +19,7 @@
 :- use_module(library(http/json)).                       % where it was before SWI-Prolog 10
 :- endif.
 :- use_module(library(readutil)).
+:- use_module(library(time)).
 :- use_module('../../z3').
 :- use_module('../../z3_regex').
 :- use_module('../configurator', []).
@@ -69,7 +70,8 @@ fresh_solver :-
     once(question_time(Seconds)),
     get_time(Now),
     Deadline is Now + Seconds,
-    nb_setval(deadline, Deadline).
+    nb_setval(deadline, Deadline),
+    ignore(time_left).                                   % z3_reset/0 keeps the timeout of the last question
 
 % The most that the checks for one question can take together, in seconds. It has to be less than time_limit/1 in
 % ../web.pl, after which the server takes Z3 for stuck, and there is no answer at all.
@@ -86,6 +88,19 @@ time_left(Seconds) :-
     Ms is truncate(min(Seconds, Deadline - Now) * 1000),
     Ms >= 20,
     z3_set_timeout(Ms).
+
+% in_time(:Goal): once(Goal), which can make many checks. Throws undecided if it is not done before the deadline. A check
+% cannot be interrupted, only limited, so this stops early enough for the last one to end in time.
+in_time(Goal) :-
+    nb_getval(deadline, Deadline),
+    get_time(Now),
+    Left is Deadline - Now,
+    Check is min(3, Left / 2),
+    (   time_left(Check)
+    ->  Limit is Left - Check,
+        catch(call_with_time_limit(Limit, Goal), time_limit_exceeded, throw(undecided))
+    ;   throw(undecided)
+    ).
 
 %% ---------------------------------------- The laptop -------------------------------------------------
 
@@ -123,14 +138,13 @@ choice_formula(Id, _, _) :- throw(bad_input(null, Id, "There is no such choice."
 % the choices made for the other parts, leaving out give_up.
 answer("laptop", Question, Answer) :-
     configurator:declare_sorts,
-    configurator:push_all(catalogue),
-    configurator:push_all(rule),
+    in_time(( configurator:push_all(catalogue), configurator:push_all(rule) )),
     maplist(choice, Question.choices, Choices),
     pairs_values(Choices, Formulas),
     (   consistent(Formulas)
     ->  Conflict = [], GiveUp = [], Kept = Formulas
-    ;   z3_explain(Formulas, Core),
-        z3_relax(Formulas, Kept),
+    ;   in_time(z3_explain(Formulas, Core)),
+        in_time(z3_relax(Formulas, Kept)),
         chosen_ids(Choices, [F1]>>memberchk_eq(F1, Core), Conflict),
         chosen_ids(Choices, [F2]>>( \+ memberchk_eq(F2, Kept) ), GiveUp)
     ),
@@ -138,8 +152,8 @@ answer("laptop", Question, Answer) :-
             ( option(Id, Value, F), option_available(Id, F, Choices, GiveUp, Available) ),
             Options),
     goal(Question.goal, Objectives),
-    best_laptop(Kept, Objectives, Laptop),
-    configurator_count(Kept, Count),
+    in_time(best_laptop(Kept, Objectives, Laptop)),
+    in_time(configurator_count(Kept, Count)),
     laptop_source(Formulas, Kept, Question.goal-Objectives, Source),
     Answer = _{options: Options, conflict: Conflict, give_up: GiveUp, laptop: Laptop, count: Count, source: Source}.
 
@@ -573,6 +587,29 @@ test(slow_policy) :-
     ;   assertion(A.leak.found == unknown)                % on a slow computer; there is a leak, so never false
     ).
 
+% There is not much time left for the source here, and it has as many formulas as there are rules.
+test(slow_source) :-
+    policy_json(first, First), never(Never0),
+    Never = Never0.put(_{who: _{kind: "anyone"}, path: ".*"}),
+    findall(Rule,
+            ( between(1, 20, I),
+              format(string(Path), "/projects/([a-z0-9]+/)*(x~d|[a-z]*)*/.*1(a|b|ab)*c", [I]),
+              Rule = _{effect: "allow", who: _{kind: "anyone"}, actions: ["read"], path: Path, from: "10.0.0.0/8"} ),
+            Rules),
+    reply(_{op: "policy", rules: Rules, original: First, never: Never}, A),
+    assertion(A.ms < 9000),
+    assertion(A.leak.found \== false),
+    assertion(sub_string(A.source.smtlib, _, _, _, "rule_number_19")).
+
+% in_time/1 stops before the deadline, whatever the goal does.
+test(in_time, [setup(asserta(web_worker:question_time(1), Ref)), cleanup(erase(Ref))]) :-
+    fresh_solver,
+    get_time(T0),
+    catch(in_time(( repeat, sleep(0.01), fail )), Error, true),
+    get_time(T1),
+    assertion(Error == undecided),
+    assertion(T1 - T0 < 1).
+
 % When there is no time left, that is not the same as no.
 test(no_time, [setup(asserta(web_worker:question_time(0), Ref)), cleanup(erase(Ref))]) :-
     policy_json(first, First), never(Never),
@@ -583,7 +620,15 @@ test(no_time, [setup(asserta(web_worker:question_time(0), Ref)), cleanup(erase(R
     length(First, N), length(A.undecided, N1),
     assertion(N1 == N),
     reply(_{op: "request", rules: First, request: _{who: _{kind: "anonymous"}, action: "read", path: "/x", ip: "10.0.0.1"}}, B),
-    assertion(sub_string(B.error, _, _, _, "in time")).
+    assertion(sub_string(B.error, _, _, _, "in time")),
+    laptop("cheapest", [], C),
+    assertion(sub_string(C.error, _, _, _, "in time")).
+
+% A question does not depend on the timeout that the one before it left.
+test(timeout_of_last_question) :-
+    z3_set_timeout(1),
+    laptop("cheapest", [], A),
+    assertion(A.count == 40).
 
 request(Who, Action, Path, IP, Answer) :-
     policy_json(fixed, Fixed),
