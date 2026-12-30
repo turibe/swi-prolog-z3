@@ -320,6 +320,26 @@ which have a meaning in formulas (`reserved_function/1` in `type_inference.pl`).
 them as constructors and fields, although a formula could not then use a constructor such as `algebraic/2`. Now it
 makes the same check, and raises a `permission_error`, except for constructors without fields, which are constants.
 
+## Found while writing the web pages
+
+### 34. SMT-LIB2 text with a name for two things (small)
+
+A constant can have the same name as a function, or as a field or constructor of a datatype. Z3 keeps them apart, but
+`z3_smtlib2/1` can then write text that Z3 cannot read back:
+
+```prolog
+?- z3_push(f:int = f(3):int), z3_smtlib2(S), z3_smtlib2_formulas(S, Formulas).
+Z3 ERROR: code 4 (error "line 3 column 11: ambiguous constant reference, more than one constant with the same sort, ...
+```
+
+The `z3` command gives the same error, but goes on without that assertion, so its answer can be a wrong `sat`.
+
+Writing such a constant as `(as f Int)` works with Z3 5.4.2 and 5.5.0, but the text comes from
+`Z3_solver_to_string`, which does not do that. So `z3_smtlib2/1` would have to rename these constants (with
+`Z3_substitute`, for example), or at least raise an error that says which name is the problem. The formulas themselves
+are fine in Z3: only the text is affected. `examples/web/program.pl` works around it for the laptop, with other names for
+`laptop` and `memory` in the text.
+
 ## Releases
 
 ### 29. Tag and publish release 0.9.0 (done)
