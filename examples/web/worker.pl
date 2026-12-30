@@ -706,25 +706,14 @@ sudoku_conflict(Clues, Conflict) :-
 find_conflict(Clues, Cells) :-
     z3_reset,
     sudoku_examples:declare_digits,
-    time_left,
-    sudoku_examples:push_rules,
-    time_left,
-    nb_getval(deadline, Deadline),
-    get_time(Now),
-    Seconds is Deadline - Now,
-    catch(call_with_time_limit(Seconds, z3_explain(Clues, Core, yes)), time_limit_exceeded, fail),
+    catch(( in_time(sudoku_examples:push_rules), in_time(z3_explain(Clues, Core, yes)) ), undecided, fail),
     findall(Cell, ( member(Clue, Core), sudoku_place(Clue, place(I, _, _, _)), Cell is I - 1 ), Cells).
-
-% Only for z3_smtlib2/1, so do not wait for Z3 to solve them.
-push_unchecked_rules :-
-    z3_set_timeout(1),
-    sudoku_examples:rules(Rules),
-    z3_push(Rules, _).
 
 sudoku_source(Puzzle, Clues, Source) :-
     z3_reset,
     sudoku_examples:declare_digits,
-    findall(S, ( push_unchecked_rules, sudoku_program(Puzzle, Clues, S) ), [Source]).
+    sudoku_examples:rules(Rules),
+    findall(S, ( push_unchecked([Rules]), sudoku_program(Puzzle, Clues, S) ), [Source]).
 
 %% ---------------------------------------- Tests ------------------------------------------------------
 
@@ -1022,6 +1011,15 @@ test(sudoku_conflict) :-
     assertion(A.count == 0),
     assertion(memberchk(6, A.conflict)),                 % the 8 added to the classic puzzle
     length(A.conflict, N), assertion(N < 10).
+
+% With no time left for it, the conflict is not known, but the rest of the answer is there.
+test(sudoku_no_time_for_conflict) :-
+    sudoku_examples:puzzle(impossible, Rows),
+    sudoku_examples:clues(Rows, Clues),
+    fresh_solver,
+    nb_setval(deadline, 0),
+    sudoku_conflict(Clues, Conflict),
+    assertion(Conflict == null).
 
 test(sudoku_same_row) :-
     no_clues([_|Rows]),

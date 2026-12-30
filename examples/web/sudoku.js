@@ -107,9 +107,11 @@ function build() {
   byId("undo").addEventListener("click", () => { grid = past.pop(); update(); });
 }
 
+// Nothing on the page can be used before the puzzles are there: the buttons are disabled in the HTML, and there are no cells.
 function start(answer) {
   if (answer.error) { showStatus(answer); return; }
   puzzles = answer.puzzles;
+  build();
   byId("puzzles").append(...puzzles.map((p, i) => el("option", {value: i}, p.title)));
   update();
 }
@@ -170,5 +172,4 @@ function showPossible({possible, undecided}) {
   answered = {grid, possible};
 }
 
-build();
-asker(start)({op: "sudokus"});
+asker(start, showChecking)({op: "sudokus"});

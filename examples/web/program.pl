@@ -4,6 +4,7 @@
 %% formula that is checked, in SMT-LIB2. Both are made from the same formulas as those that worker.pl checks.
 
 :- module(web_program, [
+              push_unchecked/1,        % push_unchecked(+Formulas): for z3_smtlib2/1
               policy_formulas/4,       % policy_formulas(+NamedRules, +Never, -Definitions, -Question)
               policy_source/5,         % policy_source(+NamedRules, +Never, +Found, +Tidy, -Source)
               laptop_source/4,         % laptop_source(+Wishes, +Kept, +Goal-Objectives, -Source)
