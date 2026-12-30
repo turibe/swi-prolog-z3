@@ -109,7 +109,7 @@ done
 | [`einstein.pl`](einstein.pl) | The Einstein (zebra) puzzle, with enumeration sorts and uninterpreted functions, formulated twice: with functions from each thing to its owner, where most clues are one equation, and from each person to their things. Also `make einstein` | `einstein` | 0.2 s |
 | [`pigeonhole.pl`](pigeonhole.pl) | The pigeonhole problem with the low-level `z3_swi_foreign` API, timed for increasing sizes | — | 1.5 s |
 
-Three of them take arguments or work differently:
+Three of them take arguments or work differently, and [web pages](#web-pages) are below:
 
 - `pigeonhole.pl` takes the largest size to try, 9 by default; each size takes roughly twice as long as
   the one before:
@@ -138,3 +138,23 @@ Three of them take arguments or work differently:
   ?- test2(R).
   R = [{_A>_B}].
   ```
+
+## Web pages
+
+[`web.pl`](web.pl) has pages for two of the examples, the laptop and the access policy, where you can change the
+choices and the rules, and Z3 answers again after each change. They also show the question as a Prolog program that you
+can run, and as a formula in SMT-LIB2:
+
+```bash
+./examples/web.pl
+```
+
+Then open <http://127.0.0.1:8080/>. For another port, give its number, as in `./examples/web.pl 8081`. Ctrl-C stops the
+server, which only accepts connections from the same computer. The pages and their questions to Z3 are in [`web/`](web);
+Z3 runs in a process of its own, which the server replaces if a question gets it stuck. The tests are
+`web_examples`, for the server, and `web_worker`, for the questions:
+
+```bash
+swipl -g "use_module(examples/web), run_tests(web_examples)" -t halt
+swipl -g "use_module(examples/web/worker), run_tests(web_worker)" -t halt
+```

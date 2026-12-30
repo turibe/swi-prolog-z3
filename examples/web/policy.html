@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check an access policy</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script src="/common.js" defer></script>
+<script src="/policy.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Check an access policy</h1>
+  <nav><a href="/">All examples</a> <a href="/laptop">Configure a laptop</a></nav>
+</header>
+<main class="policy">
+  <section class="never">
+    <h2>This should never happen</h2>
+    <div id="never" class="sentence"></div>
+    <div id="verdict" class="verdict" role="status"></div>
+  </section>
+  <section class="rules">
+    <h2>The rules</h2>
+    <p>A request is allowed if some rule allows it and no rule denies it. Paths are regular expressions.</p>
+    <table>
+      <thead><tr><th>Rule</th><th>Effect</th><th>Who</th><th>Actions</th><th>Path</th><th>From</th><th></th></tr></thead>
+      <tbody id="rules"></tbody>
+    </table>
+    <div class="buttons">
+      <button type="button" id="add">Add a rule</button>
+      <button type="button" id="fixed">Load the fixed policy</button>
+      <button type="button" id="original">Go back to the original</button>
+    </div>
+    <p id="status" class="status"></p>
+  </section>
+  <div class="pair">
+    <section>
+      <h2>Compared with the original</h2>
+      <div id="compared" aria-live="polite"></div>
+    </section>
+    <section>
+      <h2>Try a request</h2>
+      <div id="request" class="sentence"></div>
+      <div id="tried" aria-live="polite"></div>
+    </section>
+  </div>
+  <section id="source" class="source">
+    <h2>How the first question is checked</h2>
+    <div class="pair">
+      <div>
+        <div class="heading"><h3>The Prolog program</h3><button type="button" class="plain" data-copy="prolog">Copy</button></div>
+        <p>It sets up the question and asks it. You can save it and run it.</p>
+        <pre id="prolog" tabindex="0"></pre>
+      </div>
+      <div>
+        <div class="heading"><h3>The formula</h3><button type="button" class="plain" data-copy="smtlib">Copy</button></div>
+        <p>In SMT-LIB2, a language that many solvers read. “sat” means that it can happen, and “unsat” that it cannot.</p>
+        <pre id="smtlib" tabindex="0"></pre>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

@@ -41,10 +41,13 @@
 example(Name, Answer) :-
     question(Name, _),
     z3_reset,
+    declare_sorts,
+    answer(Name, Answer).
+
+declare_sorts :-
     z3_declare_enum(department, [engineering, finance, contractor]),
     z3_declare_enum(action, [read, write, delete]),
-    z3_declare_datatype(principal, [anonymous, employee(dept:department), service(service_name:string)]),
-    answer(Name, Answer).
+    z3_declare_datatype(principal, [anonymous, employee(dept:department), service(service_name:string)]).
 
 example(Name) :-
     question(Name, Question),
@@ -151,8 +154,10 @@ question(second_opinion,
 % 5.3.3 to 5.4.2 can get stuck, ignoring a timeout, if a path that has to match a regular expression is then set to a
 % known one, and another formula is pushed. (5.5.0 does not have this problem.)
 push_well_formed_path :-
-    matches(resource, "(/[a-z][a-z0-9]*(\\.[a-z]+)?)+", Path),
+    well_formed_path(Path),
     z3_push(Path).
+
+well_formed_path(Path) :- matches(resource, "(/[a-z][a-z0-9]*(\\.[a-z]+)?)+", Path).
 
 % The request that should not be possible.
 payroll_leak(Version) :-
