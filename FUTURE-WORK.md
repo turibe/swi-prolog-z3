@@ -34,7 +34,7 @@ such as `root(Polynomial, Index)` for the exact value, would replace the silent 
 There is now a `string` sort, with the operations listed under Reserved names in the README
 (`str_len`, `str_concat`, `str_contains`, ...). Strings are passed by code point, so non-ASCII
 characters and backslashes are kept exactly. Regular expressions are there too (`str_in_re`, `re_star`, ...),
-except `str.replace_re` and `str.replace_re_all`: Z3 5.4 answers `unknown` even for
+except `str.replace_re` and `str.replace_re_all`: Z3 5.4 and 5.5 answer `unknown` even for
 `str.replace_re("xaab", a+, "c") = "xcb"`. What follows describes the problem as it was.
 
 

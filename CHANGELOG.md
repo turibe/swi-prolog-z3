@@ -5,6 +5,8 @@
 - **Regular expressions**: `str_in_re(S, R)`, with `R` made of `str_to_re`, `re_range`, `re_star`, `re_union` and
   others, or by `z3_regex/2` from a pattern such as `"[a-z]+-[0-9]{3}"`. The terms' names are now reserved, and
   so is the sort name `regex`. The C code has changed: run `make`.
+- **Z3 5.5.0** works, with no change to the library. The README describes how its string solver differs from that of
+  5.4.2.
 - **New examples** that combine several features: `examples/access_policy.pl` checks access policies, with datatypes,
   regular expressions, bit vectors, explanations and more, and `examples/configurator.pl` configures a product, with
   datatypes, reals, optimization, explanations and more.

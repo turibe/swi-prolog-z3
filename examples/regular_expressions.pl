@@ -58,12 +58,12 @@ answer(serial_number, S) :-
     value(s, S).
 
 % The regular expression for dates checks that the month is 01 to 12 and the day 01 to 31, but not that
-% the month has that day.
+% the month has that day. (The day is compared as text: as a number, with str_to_int, it is very slow in Z3 5.5.0.)
 answer(impossible_date, S) :-
     z3_regex("[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])", Date),
     z3_push(str_in_re(s:string, Date)),
     z3_push(str_substr(s, 5, 2) = "02"),
-    z3_push(str_to_int(str_substr(s, 8, 2)) > 29),
+    z3_push(str_lt("29", str_substr(s, 8, 2))),
     value(s, S).
 
 % Several conditions on one string; the terms and z3_regex/2 can be mixed. re_all matches any string.

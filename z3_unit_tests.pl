@@ -29,7 +29,8 @@ test(declare_lambda) :-
     z3_declare(f/1,lambda([int],int)),
     z3_push(f(a) > b).
 
-test(get_model, [true(C1 == [(a=13), (b=13), (d=4)] ), true(F1 == [(f(4)=5), ((f/1=else)=20)] ) ]) :-
+% d can be any number but a: which one depends on the version of Z3.
+test(get_model, [true(C1 = [(a=13), (b=13), (d=D)]), true(D \== 13), true(F1 == [(f(D)=5), ((f/1=else)=20)])]) :-
     z3_push(a:int > 10),
     z3_push(b:int > 12),
     z3_push(a=b),

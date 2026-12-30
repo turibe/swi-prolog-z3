@@ -25,7 +25,8 @@ Github: [https://github.com/turibe/swi-prolog-z3](https://github.com/turibe/swi-
 ## Installation:
 
 Tested on macOS (arm64) with SWI-Prolog 11.0.1 (Homebrew; earlier also 9.1.21), and Z3 5.4.2 (built
-from source with CMake, and from Homebrew); earlier versions also with Z3 4.12.6.
+from source with CMake, and from Homebrew) and 5.5.0 (the release binary); earlier versions also with Z3 4.12.6.
+The two differ with strings: see [Regular expressions](#regular-expressions).
 
 1. Install swi-prolog. This can be done via brew, macports, or download. See [https://www.swi-prolog.org/](https://www.swi-prolog.org/).
 
@@ -414,6 +415,9 @@ A long check can be stopped in several ways:
   exception, as for any other Prolog goal.
 - `z3_interrupt(Handle)`, from another thread, makes a running check return `l_undef`.
 
+There is an exception: with Z3 5.3.3 to 5.4.2, some formulas with strings make a push hang, and none of these stop it. See
+[Regular expressions](#regular-expressions) for how to avoid that.
+
 After an `l_undef` status, `z3_reason_unknown(Reason)` says why: for example `timeout` or `canceled`
 for a timeout, or `interrupted` after `z3_interrupt/1`.
 
@@ -511,7 +515,13 @@ look for `R` anywhere, use `re_concat(re_all, R, re_all)`.
 A range whose bounds are not single characters, or are the wrong way around, matches nothing. Together with
 other constraints on the same strings, a question can take long, or be undecided: set a timeout. That holds
 above all for constants of sort `regex`, which Z3 seldom solves for. SMT-LIB's `str.replace_re` and
-`str.replace_re_all` are left out, since Z3 5.4 does not work out their results, even for known strings.
+`str.replace_re_all` are left out, since Z3 5.4 and 5.5 do not work out their results, even for known strings.
+
+Z3 5.3.3 to 5.4.2 can hang when a string that has to match a regular expression is set to a known
+value in a later push, and another push follows. To avoid it, push both formulas together, with `and`. Nothing stops it
+from Prolog, neither a timeout nor Ctrl-C: the process has to be killed. Z3 5.5.0 does not
+do this, but its new string solver is much slower on some formulas, such as a pattern together with `str_to_int`; there,
+timeouts do work.
 
 [examples/regular_expressions.pl](examples/regular_expressions.pl) has worked examples: a serial number, a date
 that does not exist, a password, comparing regular expressions, and overlapping routes. Run it with
