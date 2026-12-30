@@ -254,6 +254,9 @@ prolog:message(z3_message(F,L)) --> {swritef(S, F, L)}, [S].
 %  String is the assertions on Handle's solver as an SMT-LIB2 benchmark: the declarations they need
 %  (`declare-fun`, `declare-sort`, `declare-datatypes` for enumerations), then the `assert`s. It can
 %  be given to other SMT solvers, or read back with z3_parse_smtlib2/4.
+%  Raises `domain_error(unambiguous_smtlib2_name, Name)` if a constant, or a datatype's value or test, called
+%  Name is used together with something else of that name, such as a function or a field, or if any of these is
+%  used where a quantifier binds its name: Z3 keeps them apart, but could not read the text back.
 %  (Defined in `z3_swi_foreign.c`.)
 
 %! z3_parse_smtlib2(+Handle, +String, -Formulas, -Declarations) is semidet.
@@ -2346,5 +2349,44 @@ test(smtlib2_round_trip, [setup(list_handle(H)), cleanup((z3_free_handle(H), z3_
     assertion(memberchk(datatype(list, [nil, cons(head:int, tail:list)]), Ds)),
     forall(member(F, Fs), z3_assert(H2, F)),
     z3_check(H2, l_true).
+
+% Names that Z3 could not tell apart in the text: as a constant, a value or a test, and as something else.
+test(smtlib2_ambiguous_name, [forall(member(Declarations-Formula-Name,
+                                            [ [f:int, f(int):int]-(f = f(3))-f,
+                                              [head:int, l:list]-(head = head(l))-head,
+                                              [cons:int, l:list]-(cons = 1 and l = nil)-cons,
+                                              [cons:int, l:list]-(cons = 1 and is_cons(l))-cons,
+                                              [nil(int):int, l:list]-(l = nil and nil(1) = 1)-nil,
+                                              [nil(int):int, l:list]-(is_nil(l) and nil(1) = 1)-nil,
+                                              [f(int):int]-forall([f:int], f > f(3))-f,
+                                              [f(int):int]-forall([f:int], exists([y:int], y > f and y > f(3)))-f,
+                                              [f(int):int]-(f(1) = 2 and exists([x:int, f:int], x > f(f)))-f,
+                                              [l:list]-forall([head:int], head > 0 or head(l) = head)-head,
+                                              [l:list]-exists([cons:int], cons > 0 and l = cons(1, l))-cons ])),
+                              setup(list_handle(H)), cleanup(z3_free_handle(H)),
+                              error(domain_error(unambiguous_smtlib2_name, Name))]) :-
+    forall(member(Left:Sort, Declarations), z3_declare_function(H, Left, Sort)),
+    z3_assert(H, Formula),
+    z3_solver_smtlib2(H, _).
+
+% The same names are fine if the arguments tell them apart, or only one of them is in the text.
+test(smtlib2_same_name, [forall(member(Declarations-Formula,
+                                       [ [f(int):int, f(int, int):int]-(f(1) = f(1, 2)),
+                                         [f:int, f(int):int]-(f(1) = 2),
+                                         [head:int]-(head = 1),
+                                         [head(int, int):int, l:list]-(head(1, 2) = head(l)),
+                                         [nil(int):int, l:list]-(nil(1) = head(l)),
+                                         [a:int]-(a = 4 and forall([a:int], a > 3 or a < 5)),
+                                         [f(int):int]-(f(3) = 4 and forall([f:int], f > 3 or f < 5)),
+                                         [f(int):int]-(forall([f:int], f > 3 or f < 5) and f(3) = 4),
+                                         [l:list]-(head(l) = 3 and exists([head:int], head > 0)),
+                                         [l:list]-exists([cons:int], cons > 0 and is_cons(l)),
+                                         [b:bool]-forall([x:int], x > 0 or exists([x:int], x > 3 and b)) ])),
+                         setup(list_handle(H)), cleanup((z3_free_handle(H), z3_free_handle(H2)))]) :-
+    forall(member(Left:Sort, Declarations), z3_declare_function(H, Left, Sort)),
+    z3_assert(H, Formula),
+    z3_solver_smtlib2(H, S),
+    z3_new_handle(H2),
+    z3_parse_smtlib2(H2, S, [_], _).
 
 :- end_tests(datatypes).

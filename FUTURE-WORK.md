@@ -322,23 +322,25 @@ makes the same check, and raises a `permission_error`, except for constructors w
 
 ## Found while writing the web pages
 
-### 34. SMT-LIB2 text with a name for two things (small)
+### 34. SMT-LIB2 text with a name for two things (done; renaming is left)
 
 A constant can have the same name as a function, or as a field or constructor of a datatype. Z3 keeps them apart, but
-`z3_smtlib2/1` can then write text that Z3 cannot read back:
+cannot read them back in SMT-LIB2 text, and the `z3` command then goes on without that assertion, so its answer can be a
+wrong `sat`. The same happens with anything used inside a quantifier that has a variable of the same name, as in
+`forall([f:int], f > f(3))`. `z3_smtlib2/1` now raises a `domain_error` with the name instead of writing such text:
 
 ```prolog
-?- z3_push(f:int = f(3):int), z3_smtlib2(S), z3_smtlib2_formulas(S, Formulas).
-Z3 ERROR: code 4 (error "line 3 column 11: ambiguous constant reference, more than one constant with the same sort, ...
+?- z3_push(f:int = f(3):int), z3_smtlib2(S).
+ERROR: Domain error: `unambiguous_smtlib2_name' expected, found `f'
 ```
 
-The `z3` command gives the same error, but goes on without that assertion, so its answer can be a wrong `sat`.
+Two things are left:
 
-Writing such a constant as `(as f Int)` works with Z3 5.4.2 and 5.5.0, but the text comes from
-`Z3_solver_to_string`, which does not do that. So `z3_smtlib2/1` would have to rename these constants (with
-`Z3_substitute`, for example), or at least raise an error that says which name is the problem. The formulas themselves
-are fine in Z3: only the text is affected. `examples/web/program.pl` works around it for the laptop, with other names for
-`laptop` and `memory` in the text.
+- Exporting these formulas too. Z3 reads the constant if it is written as `(as f Int)`, but the text comes from
+  `Z3_solver_to_string`, which does not do that. So `z3_smtlib2/1` would have to rename the constants, with
+  `Z3_substitute`, for example, or the quantifiers' variables. `examples/web/program.pl` does so for the laptop.
+- A function with the name and arguments of one of SMT-LIB2's own, as in `abs(1):int = 2`. Z3 cannot read that back
+  either, and there is no error yet.
 
 ## Releases
 
