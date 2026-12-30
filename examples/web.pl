@@ -90,8 +90,8 @@ ask(Request) :-
     worker/3,                     % worker(Pid, In, Out)
     quitting/0.                   % no new workers
 
-% The most that a question can take, in seconds. Each check by Z3 has a shorter limit (in web/worker.pl), and questions
-% have several.
+% The most that a question can take, in seconds. The worker has a shorter limit of its own, question_time/1, and then
+% answers with what it has. So if there is no answer after this time, Z3 is stuck.
 time_limit(10).
 
 ask_worker(Question, Answer) :- with_mutex(web_worker, ask_worker_(Question, Answer)).

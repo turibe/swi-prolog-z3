@@ -202,6 +202,10 @@ function showPolicy(answer) {
     rows[i].querySelector(".note").textContent = "Has no effect";
     rows[i].querySelector(".note").title = "Without this rule, the policy would allow the same requests.";
   });
+  answer.undecided.forEach(i => {
+    rows[i].querySelector(".note").textContent = "Effect not known";
+    rows[i].querySelector(".note").title = "There was not enough time to check if the policy needs this rule.";
+  });
   showCompared(answer, compared);
 }
 

@@ -66,7 +66,23 @@ reply(Question, Answer) :-
 
 fresh_solver :-
     z3_reset,
-    z3_set_timeout(3000).
+    once(question_time(Seconds)),
+    get_time(Now),
+    Deadline is Now + Seconds,
+    nb_setval(deadline, Deadline).
+
+% The most that the checks for one question can take together, in seconds. It has to be less than time_limit/1 in
+% ../web.pl, after which the server takes Z3 for stuck, and there is no answer at all.
+:- dynamic question_time/1.                              % for the tests
+question_time(8).
+
+% time_left: there is time for another check. Limits it to 3 seconds, or to what is left if that is less.
+time_left :-
+    nb_getval(deadline, Deadline),
+    get_time(Now),
+    Ms is min(3000, truncate((Deadline - Now) * 1000)),
+    Ms >= 20,
+    z3_set_timeout(Ms).
 
 %% ---------------------------------------- The laptop -------------------------------------------------
 
@@ -146,7 +162,7 @@ consistent(Formulas) :-
 
 % Not knowing is not the same as no.
 decided_consistent(F) :-
-    z3_is_consistent(F, Answer),
+    ( time_left -> z3_is_consistent(F, Answer) ; Answer = unknown ),
     (   Answer == unknown -> throw(undecided) ; Answer == yes ).
 
 conjunction([F|Fs], All) :- foldl([G, F0, F0 and G]>>true, Fs, F, All).
@@ -182,8 +198,10 @@ answer("policies", _, _{first: First, fixed: Fixed}) :-
 
 % What should never happen is given like a rule. The answer has a request that the policy allows although it should not,
 % the useless rules (by number, from 0), and, if the policy is not the original one, a request that only one of them allows.
-% source is a program that looks for the first of these.
-answer("policy", Question, _{leak: Leak, useless: Useless, more: More, less: Less, source: Source}) :-
+% undecided has the rules that may be useless or not, because there was not enough time. The leak matters most, so it
+% comes first. source is a program that looks for it.
+answer("policy", Question, _{leak: Leak, useless: Useless, undecided: Undecided, more: More, less: Less,
+                            source: Source}) :-
     access_policy:declare_sorts,
     policy_rules(Question.rules, "rule", Rules),
     policy_rules(Question.original, "original", Original),
@@ -198,7 +216,9 @@ answer("policy", Question, _{leak: Leak, useless: Useless, more: More, less: Les
     policy_source(NamedRules, Never, Leak.found, Tidy, Source),
     example_request(Allowed and not(Before), Rules, More),
     example_request(Before and not(Allowed), Original, Less),
-    findall(I, useless_rule(Rules, Allowed, I), Useless).
+    findall(I-Answer, useless_rule(Rules, Allowed, I, Answer), Answers),
+    findall(I, member(I-yes, Answers), Useless),
+    findall(I, member(I-unknown, Answers), Undecided).
 
 % Is this request allowed? If not, which of its facts are enough to refuse it, and what could change?
 answer("request", Question, Answer) :-
@@ -277,25 +297,36 @@ example_request(Formula, Rules, Answer) :- example_request(Formula, Rules, Answe
 % Tidy is true if the Answer is for a well-formed path.
 example_request(Formula, Rules, Answer, Tidy) :-
     access_policy:well_formed_path(Path),
-    findall(A, ( z3_push(Path and Formula, Status), example_answer(Status, Rules, A) ), [Answer0]),
+    first_example(Path and Formula, Rules, Answer0),
     (   Answer0.found == true
     ->  Answer = Answer0,
         Tidy = true
-    ;   findall(A, ( z3_push(Formula, Status), example_answer(Status, Rules, A) ), [Answer]),
+    ;   first_example(Formula, Rules, Answer),
         Tidy = false
     ).
 
-example_answer(l_false, _, _{found: false}) :- !.
-example_answer(l_true, Rules, _{found: true, request: Dict, rules: Ids}) :- !,
-    access_policy:request(Request),
-    request_dict(Request, Dict),
-    findall(I, ( nth0(I, Rules, Rule), access_policy:applies(Rule, F), z3_eval(F, true, true) ), Ids).
-example_answer(_, _, _{found: unknown}).
+first_example(Formula, Rules, Answer) :-
+    findall(A, ( time_left, z3_push(Formula, Status), example_answer(Status, Rules, A) ), Answers),
+    (   Answers = [Answer] -> true ; Answer = _{found: unknown} ).
 
-useless_rule(Rules, Allowed, I) :-
+% Fails if Z3 cannot decide. z3_eval/3 checks the formulas again, which can also take too long, so there is only one call.
+example_answer(l_false, _, _{found: false}).
+example_answer(l_true, Rules, _{found: true, request: Dict, rules: Ids}) :-
+    maplist(access_policy:applies, Rules, Applies),
+    time_left,
+    z3_eval([who:principal, action:action, resource:string, ip:bv(32)|Applies], true, [Who, Action, Path, N|Values]),
+    access_policy:ip_number(IP, N),
+    request_dict(request(Who, Action, Path, IP), Dict),
+    findall(I, nth0(I, Values, true), Ids).
+
+% useless_rule(+Rules, +Allowed, -I, -Answer): Answer is yes, no or unknown, for each rule.
+useless_rule(Rules, Allowed, I, Answer) :-
     nth0(I, Rules, _, Rest),
-    access_policy:allowed(Rest, AllowedByRest),
-    z3_is_implied(Allowed <=> AllowedByRest, yes).
+    (   time_left
+    ->  access_policy:allowed(Rest, AllowedByRest),
+        z3_is_implied(Allowed <=> AllowedByRest, Answer)
+    ;   Answer = unknown
+    ).
 
 request_dict(request(Who, Action, Path, IP), _{who: WhoDict, action: Action, path: Path, ip: IP}) :-
     who_dict(Who, WhoDict).
@@ -486,6 +517,7 @@ test(policy_leak) :-
     assertion(A.leak.request.who.department == contractor),
     assertion(A.leak.rules == [3]),
     assertion(A.useless == [2]),
+    assertion(A.undecided == []),
     assertion(A.more.found == false),
     assertion(A.less.found == false).
 
@@ -508,6 +540,33 @@ test(empty_policy) :-
     never(Never),
     reply(_{op: "policy", rules: [], original: [], never: Never}, A),
     assertion(A.leak.found == false).
+
+% As many rules as there can be, with patterns that take Z3 long: not all can be checked, but there is an answer.
+test(slow_policy) :-
+    policy_json(first, First), never(Never0),
+    Never = Never0.put(who, _{kind: "services", pattern: ".*"}),
+    findall(Rule,
+            ( between(1, 20, I),
+              format(string(Path), "/projects/[a-z0-9]+/(x~d|[a-z]*)/.*~d", [I, I]),
+              Rule = _{effect: "allow", who: _{kind: "services", pattern: "backup-[0-9]+"}, actions: ["read"],
+                       path: Path, from: "10.0.0.0/8"} ),
+            Rules),
+    reply(_{op: "policy", rules: Rules, original: First, never: Never}, A),
+    assertion(A.leak.found == true),
+    assertion(A.leak.rules \== []),
+    assertion(A.ms < 10000).                              % time_limit/1 in ../web.pl
+
+% When there is no time left, that is not the same as no.
+test(no_time, [setup(asserta(web_worker:question_time(0), Ref)), cleanup(erase(Ref))]) :-
+    policy_json(first, First), never(Never),
+    reply(_{op: "policy", rules: First, original: First, never: Never}, A),
+    assertion(A.leak.found == unknown),
+    assertion(A.more.found == unknown),
+    assertion(A.useless == []),
+    length(First, N), length(A.undecided, N1),
+    assertion(N1 == N),
+    reply(_{op: "request", rules: First, request: _{who: _{kind: "anonymous"}, action: "read", path: "/x", ip: "10.0.0.1"}}, B),
+    assertion(sub_string(B.error, _, _, _, "in time")).
 
 request(Who, Action, Path, IP, Answer) :-
     policy_json(fixed, Fixed),
