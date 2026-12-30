@@ -143,6 +143,9 @@ td:nth-child(6) { width: 9.5rem; }
 .room:first-child { border-top: 0; }
 .room li { transition: color .3s; }
 .room .out { color: #82958f; text-decoration: line-through; }
+/* What the last change of the clues did */
+.room.changed { outline: 3px solid var(--alert); outline-offset: -2px; }
+.room:last-child { border-radius: 0 0 6px 6px; }
 .room.known { background: var(--safe-pale); }
 .room.known .out { display: none; }
 .room.known li { font-size: 1.05rem; font-weight: 700; width: 100%; text-align: center; }
