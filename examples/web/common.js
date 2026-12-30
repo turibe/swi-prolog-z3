@@ -63,6 +63,27 @@ function showStatus(answer) {
   status.textContent = answer.error || `Z3 answered in ${answer.ms} ms.`;
 }
 
+// The section with the program and the formula of the last answer.
+function showSource(source) {
+  byId("source").classList.toggle("stale", !source);
+  if (!source) return;
+  byId("prolog").textContent = source.prolog;
+  byId("smtlib").textContent = source.smtlib;
+}
+
+for (const button of document.querySelectorAll("[data-copy]")) {
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(byId(button.dataset.copy).textContent);
+      button.textContent = "Copied";
+    } catch (error) {
+      getSelection().selectAllChildren(byId(button.dataset.copy));
+      button.textContent = "Selected: copy it with the keyboard";
+    }
+    setTimeout(() => { button.textContent = "Copy"; }, 2000);
+  });
+}
+
 function list(items, last = "and") {
   if (items.length < 2) return items.join("");
   return items.slice(0, -1).join(", ") + ` ${last} ` + items[items.length - 1];

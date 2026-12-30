@@ -23,6 +23,7 @@
 :- use_module('../../z3_regex').
 :- use_module('../configurator', []).
 :- use_module('../access_policy', []).
+:- use_module(program).
 
 :- discontiguous answer/3.
 
@@ -120,7 +121,8 @@ answer("laptop", Question, Answer) :-
     goal(Question.goal, Objectives),
     best_laptop(Kept, Objectives, Laptop),
     configurator_count(Kept, Count),
-    Answer = _{options: Options, conflict: Conflict, give_up: GiveUp, laptop: Laptop, count: Count}.
+    laptop_source(Formulas, Kept, Question.goal-Objectives, Source),
+    Answer = _{options: Options, conflict: Conflict, give_up: GiveUp, laptop: Laptop, count: Count, source: Source}.
 
 choice(Choice, Id-Formula) :-
     Id = Choice.id,
@@ -180,15 +182,20 @@ answer("policies", _, _{first: First, fixed: Fixed}) :-
 
 % What should never happen is given like a rule. The answer has a request that the policy allows although it should not,
 % the useless rules (by number, from 0), and, if the policy is not the original one, a request that only one of them allows.
-answer("policy", Question, _{leak: Leak, useless: Useless, more: More, less: Less}) :-
+% source is a program that looks for the first of these.
+answer("policy", Question, _{leak: Leak, useless: Useless, more: More, less: Less, source: Source}) :-
     access_policy:declare_sorts,
     policy_rules(Question.rules, "rule", Rules),
     policy_rules(Question.original, "original", Original),
     policy_rules([Question.never], "never", [Never]),
     access_policy:allowed(Rules, Allowed),
     access_policy:allowed(Original, Before),
-    access_policy:applies(Never, NeverF),
-    example_request(NeverF and Allowed, Rules, Leak),
+    findall(Name, ( nth0(I, Question.rules, D), rule_name(D, I, Name) ), Names),
+    pairs_keys_values(NamedRules, Names, Rules),
+    policy_formulas(NamedRules, Never, Definitions, NeverAllowed),
+    conjunction([NeverAllowed|Definitions], LeakF),
+    example_request(LeakF, Rules, Leak, Tidy),
+    policy_source(NamedRules, Never, Leak.found, Tidy, Source),
     example_request(Allowed and not(Before), Rules, More),
     example_request(Before and not(Allowed), Original, Less),
     findall(I, useless_rule(Rules, Allowed, I), Useless).
@@ -265,12 +272,17 @@ new_values(Allowed, Kept, Changed, Changes) :-
 
 % example_request(+Formula, +Rules, -Answer): a request that satisfies Formula, with the Rules that apply to it.
 % It has a well-formed path if there is one, but found is false only if there is no request at all.
-example_request(Formula, Rules, Answer) :-
+example_request(Formula, Rules, Answer) :- example_request(Formula, Rules, Answer, _).
+
+% Tidy is true if the Answer is for a well-formed path.
+example_request(Formula, Rules, Answer, Tidy) :-
     access_policy:well_formed_path(Path),
     findall(A, ( z3_push(Path and Formula, Status), example_answer(Status, Rules, A) ), [Answer0]),
     (   Answer0.found == true
-    ->  Answer = Answer0
-    ;   findall(A, ( z3_push(Formula, Status), example_answer(Status, Rules, A) ), [Answer])
+    ->  Answer = Answer0,
+        Tidy = true
+    ;   findall(A, ( z3_push(Formula, Status), example_answer(Status, Rules, A) ), [Answer]),
+        Tidy = false
     ).
 
 example_answer(l_false, _, _{found: false}) :- !.
@@ -344,6 +356,17 @@ dict_who(Who, Where, services(Pattern)) :- Who.kind == "services", !,
     pattern(Who.pattern, Where, "who", Pattern).
 dict_who(_, _, anyone).
 
+% The name of a rule in formulas: rule_ and its name in the page, if that is a simple one, or its number.
+rule_name(Dict, I, Name) :-
+    (   Text = Dict.get(name),
+        string(Text),
+        string_length(Text, L), L >= 1, L =< 30,
+        split_string(Text, " ", "", Words),
+        forall(( member(W, Words), string_code(_, W, C) ), ( between(0'a, 0'z, C) ; between(0'0, 0'9, C) ))
+    ->  atomic_list_concat([rule|Words], '_', Name)
+    ;   atom_concat(rule_number_, I, Name)
+    ).
+
 one_of(Text, Atoms, Where, Field, Atom) :-
     (   member(Atom, Atoms), atom_string(Atom, Text)
     ->  true
@@ -400,6 +423,9 @@ decimal(Text, N) :-
 %% ---------------------------------------- Tests ------------------------------------------------------
 
 :- begin_tests(web_worker).
+
+:- use_module(library(process)).
+:- use_module('../../z3_swi_foreign', [z3_eval_smtlib2/2]).
 
 laptop(Goal, Choices, Answer) :-
     findall(_{id: Id, value: V}, member(Id-V, Choices), Cs),
@@ -516,5 +542,48 @@ test(bad_rule, [forall(member(Key-Value-Field, [path-"/a(b"-"path", from-"10.0.0
     assertion(A.rule == 1),
     assertion(\+ sub_string(A.error, _, _, _, "_")),     % a message, not the name of an error
     assertion(A.field == Field).
+
+% The programs in the answers give the same results as the answers.
+
+run_program(Program, Output) :-
+    module_property(web_program, file(File)),
+    file_directory_name(File, Web),
+    absolute_file_name('../..', Root, [relative_to(Web), file_type(directory)]),
+    current_prolog_flag(executable, Swipl),
+    setup_call_cleanup(
+        ( tmp_file_stream(Path, Stream, [extension(pl), encoding(utf8)]), write(Stream, Program), close(Stream) ),
+        setup_call_cleanup(
+            process_create(Swipl, ['-q', Path], [cwd(Root), stdin(null), stdout(pipe(Out)), stderr(null), process(Pid)]),
+            read_string(Out, _, Output),
+            ( close(Out), process_wait(Pid, _) )),
+        delete_file(Path)).
+
+contains(Text, Part) :- sub_string(Text, _, _, _, Part), !.
+
+test(program_policy, [forall(member(Version-Output-Sat, [first-"It can happen: employee(contractor) can read \"/projects/payroll/"-"sat",
+                                                         fixed-"It cannot happen"-"unsat"]))]) :-
+    policy_json(Version, Rules), never(Never),
+    reply(_{op: "policy", rules: Rules, original: Rules, never: Never}, A),
+    run_program(A.source.prolog, Printed),
+    assertion(contains(Printed, Output)),
+    z3_eval_smtlib2(A.source.smtlib, Result),
+    assertion(sub_string(Result, 0, _, _, Sat)).
+
+test(program_laptop, [forall(member(Goal-Choices, ["cheapest"-[], "lightest"-["screen"-"oled"], "battery"-["memory"-64],
+                                                   "equipped"-["price"-1200],
+                                                   "cheapest"-["battery"-4, "graphics"-"large"]]))]) :-
+    laptop(Goal, Choices, A),
+    assertion(\+ contains(A.source.prolog, "and(")),     % operators are between their arguments
+    run_program(A.source.prolog, Printed),
+    Dollars is integer(A.laptop.price),
+    format(string(Price), "price = ~d\n", [Dollars]),
+    assertion(contains(Printed, Price)),
+    z3_eval_smtlib2(A.source.smtlib, Result),
+    assertion(sub_string(Result, 0, _, _, "sat")),
+    format(string(SmtPrice), "~w)", [A.laptop.price]),
+    assertion(contains(Result, SmtPrice)).
+
+test(rule_names, Names == [rule_new_1, rule_number_1, rule_number_2]) :-
+    findall(N, ( nth0(I, [_{name: "new 1"}, _{name: "x) :- halt."}, _{}], D), rule_name(D, I, N) ), Names).
 
 :- end_tests(web_worker).

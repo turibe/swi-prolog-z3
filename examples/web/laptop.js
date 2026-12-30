@@ -21,7 +21,7 @@ let goal = "cheapest";
 const buttons = [];                       // [{id, value, button}]
 
 const result = document.querySelector(".result");
-const ask = asker(show, () => { result.classList.add("stale"); showChecking(); });
+const ask = asker(show, () => { result.classList.add("stale"); showSource(null); showChecking(); });
 const update = delay => ask({op: "laptop", goal, choices: [...chosen].reverse()}, delay);
 
 const isChosen = (id, value) => chosen.some(c => c.id === id && c.value === value);
@@ -101,6 +101,7 @@ function show(answer) {
   showStatus(answer);
   if (answer.error) return;
   result.classList.remove("stale");
+  showSource(answer.source);
   for (const {id, value, button} of buttons) {
     const available = answer.options.find(o => o.id === id && o.value === value).available;
     button.classList.toggle("unavailable", !available);

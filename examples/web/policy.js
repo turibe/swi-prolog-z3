@@ -157,6 +157,7 @@ function showError(answer, place) {
 
 // An answer about the old rules must not stay next to the new ones.
 function policyChecking() {
+  showSource(null);
   showChecking();
   byId("verdict").className = "verdict";
   byId("verdict").replaceChildren(el("p", {}, "Checking…"));
@@ -187,6 +188,7 @@ function showPolicy(answer) {
     compared.replaceChildren();
     return;
   }
+  showSource(answer.source);
   const {leak} = answer;
   verdict.className = "verdict " + {true: "leaks", false: "safe", unknown: ""}[leak.found];
   verdict.replaceChildren(...(leak.found === true

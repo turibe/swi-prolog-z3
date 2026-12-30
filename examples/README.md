@@ -142,7 +142,8 @@ Three of them take arguments or work differently, and [web pages](#web-pages) ar
 ## Web pages
 
 [`web.pl`](web.pl) has pages for two of the examples, the laptop and the access policy, where you can change the
-choices and the rules, and Z3 answers again after each change:
+choices and the rules, and Z3 answers again after each change. They also show the question as a Prolog program that you
+can run, and as a formula in SMT-LIB2:
 
 ```bash
 ./examples/web.pl

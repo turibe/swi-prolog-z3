@@ -61,7 +61,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: .4rem; }
 .conflict { background: var(--alert-pale); border-left: 6px solid var(--alert); padding: .9rem 1.1rem; margin-bottom: 1rem; }
 .conflict p { margin-bottom: .5rem; }
 .conflict button { border-color: var(--alert); color: var(--alert); }
-.stale #drawing, .stale .summary, .stale .conflict { opacity: .45; transition: opacity .1s .2s; }
+.stale #drawing, .stale .summary, .stale .conflict, .stale pre { opacity: .45; transition: opacity .1s .2s; }
 .summary { margin: .75rem 0 0; }
 .laptop { display: block; width: 100%; max-height: 66vh; margin-top: 1rem; }
 .lid { fill: var(--ink); }
@@ -119,6 +119,16 @@ td:nth-child(6) { width: 9.5rem; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 3rem; }
 .allowed strong { color: var(--board); }
 .refused strong { color: var(--alert); }
+
+/* The program and the formula */
+.source { grid-column: 1 / -1; min-width: 0; }
+.source .pair { gap: 1.5rem 2rem; }
+.heading { display: flex; align-items: baseline; justify-content: space-between; }
+h3 { font-size: 1.05rem; margin: 0; }
+pre {
+  margin: 0; padding: 1rem; height: 30rem; overflow: auto; background: var(--sheet); border-radius: 6px; tab-size: 4;
+  font: .8125rem/1.5 ui-monospace, Menlo, Consolas, monospace;
+}
 
 @media (max-width: 60rem) {
   .bench, .pair { grid-template-columns: minmax(0, 1fr); }
