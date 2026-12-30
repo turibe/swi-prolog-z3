@@ -2057,6 +2057,7 @@ struct collected {
   Z3_sort clash;             // a sort of the script whose name means another sort in formulas, or NULL
   Z3_sort unsupported;       // a sort that formulas do not have, or NULL
   struct collected *bare;    // if not NULL, gets the declarations that SMT-LIB2 text gives by name alone (see below)
+  Z3_func_decl captured;     // with bare: something used where a quantifier binds its name, or NULL
 };
 
 // Adds id to the visited set; false if it was there already (or memory ran out, set *failed).
@@ -2141,9 +2142,34 @@ static void add_sort(Z3_context ctx, struct collected *c, Z3_sort s, bool *faile
   }
 }
 
+// A constant, function, constructor or field that ast, which is in the scope of the quantifier q, uses, and that has the
+// name of one of q's variables; NULL if there is none. In SMT-LIB2 text, that name would mean the variable there.
+// Tests such as ((_ is cons) x) are fine. seen has the asts visited.
+static Z3_func_decl captured_declaration(Z3_context ctx, Z3_ast q, Z3_ast ast, struct collected *seen, bool *failed) {
+  if (*failed || !visit(seen, Z3_get_ast_id(ctx, ast), failed)) return NULL;
+  const Z3_ast_kind ast_kind = Z3_get_ast_kind(ctx, ast);
+  if (ast_kind == Z3_QUANTIFIER_AST) return captured_declaration(ctx, q, Z3_get_quantifier_body(ctx, ast), seen, failed);
+  if (ast_kind != Z3_APP_AST) return NULL;
+  Z3_app app = Z3_to_app(ctx, ast);
+  Z3_func_decl d = Z3_get_app_decl(ctx, app);
+  const Z3_decl_kind kind = Z3_get_decl_kind(ctx, d);
+  if (kind == Z3_OP_UNINTERPRETED || kind == Z3_OP_DT_CONSTRUCTOR || kind == Z3_OP_DT_ACCESSOR) {
+    const Z3_symbol name = Z3_get_decl_name(ctx, d);
+    for (unsigned i = 0; i < Z3_get_quantifier_num_bound(ctx, q); i++) {
+      if (Z3_get_quantifier_bound_name(ctx, q, i) == name) return d;
+    }
+  }
+  Z3_func_decl found = NULL;
+  for (unsigned i = 0; found == NULL && i < Z3_get_app_num_args(ctx, app); i++) {
+    found = captured_declaration(ctx, q, Z3_get_app_arg(ctx, app, i), seen, failed);
+  }
+  return found;
+}
+
 // Collects in c the uninterpreted functions and constants that ast uses, in order of first use. If c->bare is not NULL,
 // collects in it the declarations that the text of ast gives by name, without arguments that could tell them from others
 // with the same name: constants, datatype values such as nil, and the constructor in a test such as ((_ is cons) x).
+// It also sets c->captured then.
 static void collect_declarations(Z3_context ctx, Z3_ast ast, struct collected *c, bool *failed) {
   if (*failed || !visit(c, Z3_get_ast_id(ctx, ast), failed)) return;
   switch (Z3_get_ast_kind(ctx, ast)) {
@@ -2171,6 +2197,11 @@ static void collect_declarations(Z3_context ctx, Z3_ast ast, struct collected *c
   case Z3_QUANTIFIER_AST:
     for (unsigned i = 0; i < Z3_get_quantifier_num_bound(ctx, ast); i++)
       add_sort(ctx, c, Z3_get_quantifier_bound_sort(ctx, ast, i), failed);
+    if (c->bare != NULL && c->captured == NULL) {
+      struct collected seen = { 0 };
+      c->captured = captured_declaration(ctx, ast, Z3_get_quantifier_body(ctx, ast), &seen, failed);
+      free(seen.ids);
+    }
     collect_declarations(ctx, Z3_get_quantifier_body(ctx, ast), c, failed);
     break;
   default:
@@ -2200,9 +2231,9 @@ static bool shares_name(Z3_context ctx, const struct collected *c, Z3_func_decl 
 }
 
 // Raises domain_error(unambiguous_smtlib2_name, Name) if the assertions use a constant, or a datatype's value or test,
-// called Name, and something else that they need has that name too. Z3 keeps these apart, but cannot read them back in
-// SMT-LIB2 text, and the z3 command then goes on without the assertion. Functions with the same name are fine if their
-// arguments differ.
+// called Name, and something else that they need has that name too, or if they use something called Name where a quantifier
+// binds that name. Z3 keeps these apart, but cannot read them back in SMT-LIB2 text, and the z3 command then goes on
+// without the assertion. Functions with the same name are fine if their arguments differ.
 static int check_names(Z3_context ctx, Z3_ast_vector assertions) {
   struct collected bare = { 0 }, c = { .bare = &bare };
   bool failed = false;
@@ -2210,12 +2241,14 @@ static int check_names(Z3_context ctx, Z3_ast_vector assertions) {
     collect_declarations(ctx, Z3_ast_vector_get(ctx, assertions, i), &c, &failed);
   }
   int ok = failed ? PL_resource_error("memory") : TRUE;
-  for (size_t i = 0; ok && i < bare.decl_count; i++) {
-    if (shares_name(ctx, &c, bare.decls[i])) {
-      term_t name = PL_new_term_ref();
-      ok = put_atom_utf8(name, Z3_get_symbol_string(ctx, Z3_get_decl_name(ctx, bare.decls[i])))
-        && PL_domain_error("unambiguous_smtlib2_name", name);       // FALSE
-    }
+  Z3_func_decl ambiguous = c.captured;
+  for (size_t i = 0; ok && ambiguous == NULL && i < bare.decl_count; i++) {
+    if (shares_name(ctx, &c, bare.decls[i])) ambiguous = bare.decls[i];
+  }
+  if (ok && ambiguous != NULL) {
+    term_t name = PL_new_term_ref();
+    ok = put_atom_utf8(name, Z3_get_symbol_string(ctx, Z3_get_decl_name(ctx, ambiguous)))
+      && PL_domain_error("unambiguous_smtlib2_name", name);       // FALSE
   }
   free(c.ids); free(c.decls); free(c.sorts); free(bare.decls);
   return ok;

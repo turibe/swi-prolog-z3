@@ -619,7 +619,8 @@ M = model{constants:[a=6], functions:[]}.
 ```
 
 A constant can have the same name as a function, or as a field or constructor of a datatype, but SMT-LIB2 text cannot
-tell them apart. `z3_smtlib2` then raises a `domain_error` with the name, so that you can change one of them:
+tell them apart. Nor can it use any of these inside a quantifier that has a variable of the same name, as in
+`forall([f:int], f > f(3))`. `z3_smtlib2` then raises a `domain_error` with the name, so that you can change one of them:
 
 ```prolog
 ?- z3_push(f:int = f(3):int), z3_smtlib2(S).

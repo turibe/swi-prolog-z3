@@ -255,8 +255,8 @@ prolog:message(z3_message(F,L)) --> {swritef(S, F, L)}, [S].
 %  (`declare-fun`, `declare-sort`, `declare-datatypes` for enumerations), then the `assert`s. It can
 %  be given to other SMT solvers, or read back with z3_parse_smtlib2/4.
 %  Raises `domain_error(unambiguous_smtlib2_name, Name)` if a constant, or a datatype's value or test, called
-%  Name is used together with something else of that name, such as a function or a field: Z3 keeps them
-%  apart, but could not read the text back.
+%  Name is used together with something else of that name, such as a function or a field, or if any of these is
+%  used where a quantifier binds its name: Z3 keeps them apart, but could not read the text back.
 %  (Defined in `z3_swi_foreign.c`.)
 
 %! z3_parse_smtlib2(+Handle, +String, -Formulas, -Declarations) is semidet.
@@ -2357,7 +2357,12 @@ test(smtlib2_ambiguous_name, [forall(member(Declarations-Formula-Name,
                                               [cons:int, l:list]-(cons = 1 and l = nil)-cons,
                                               [cons:int, l:list]-(cons = 1 and is_cons(l))-cons,
                                               [nil(int):int, l:list]-(l = nil and nil(1) = 1)-nil,
-                                              [nil(int):int, l:list]-(is_nil(l) and nil(1) = 1)-nil ])),
+                                              [nil(int):int, l:list]-(is_nil(l) and nil(1) = 1)-nil,
+                                              [f(int):int]-forall([f:int], f > f(3))-f,
+                                              [f(int):int]-forall([f:int], exists([y:int], y > f and y > f(3)))-f,
+                                              [f(int):int]-(f(1) = 2 and exists([x:int, f:int], x > f(f)))-f,
+                                              [l:list]-forall([head:int], head > 0 or head(l) = head)-head,
+                                              [l:list]-exists([cons:int], cons > 0 and l = cons(1, l))-cons ])),
                               setup(list_handle(H)), cleanup(z3_free_handle(H)),
                               error(domain_error(unambiguous_smtlib2_name, Name))]) :-
     forall(member(Left:Sort, Declarations), z3_declare_function(H, Left, Sort)),
@@ -2370,7 +2375,13 @@ test(smtlib2_same_name, [forall(member(Declarations-Formula,
                                          [f:int, f(int):int]-(f(1) = 2),
                                          [head:int]-(head = 1),
                                          [head(int, int):int, l:list]-(head(1, 2) = head(l)),
-                                         [nil(int):int, l:list]-(nil(1) = head(l)) ])),
+                                         [nil(int):int, l:list]-(nil(1) = head(l)),
+                                         [a:int]-(a = 4 and forall([a:int], a > 3 or a < 5)),
+                                         [f(int):int]-(f(3) = 4 and forall([f:int], f > 3 or f < 5)),
+                                         [f(int):int]-(forall([f:int], f > 3 or f < 5) and f(3) = 4),
+                                         [l:list]-(head(l) = 3 and exists([head:int], head > 0)),
+                                         [l:list]-exists([cons:int], cons > 0 and is_cons(l)),
+                                         [b:bool]-forall([x:int], x > 0 or exists([x:int], x > 3 and b)) ])),
                          setup(list_handle(H)), cleanup((z3_free_handle(H), z3_free_handle(H2)))]) :-
     forall(member(Left:Sort, Declarations), z3_declare_function(H, Left, Sort)),
     z3_assert(H, Formula),
